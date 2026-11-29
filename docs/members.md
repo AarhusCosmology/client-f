@@ -183,6 +183,142 @@ scores 12.4 without its offset against 12.5 with it. On that Gaussian the offset
 the same data varied by about ±0.2 from network to network, as much as their scatter, so that for
 an evidence the offset, not σ²/2, was the main error of a network.
 
+## Averaging the members (`member_combine`, 27 November 2026)
+
+Wherever the pilot runs (`member_pilot`), by default (`training.member_combine: auto`, since 29
+November 2026; `weighted` asks for it whatever the default, `keep` switches it off) the pilot has one
+more candidate: the average of the members whose pilot error is at most `member_combine_within` (default 2) times the
+lowest, each weighted by 1/pilot error², normalised. The average is scored at the pool's points
+exactly as the members are (`pilot_errors`, with `member_pilot_score`), and network N is the average
+only if its pilot error is lower than the kept member's by more than `member_combine_margin`
+(default 0.1), as a member from random weights replaces the warm one only when it is better by more
+than `member_margin`. Otherwise, and when only one member is within the cut, network N is the kept
+member, as without the key. No true evaluation is added. The kept member is chosen as before, and the
+next training starts from it and reads the background from it (`warm_source`): an average cannot be
+warm-started. By default the loop itself also goes on sampling the kept member, and the average is
+saved for what reads the run afterwards (`member_combine_sampled`, below).
+
+An average that is used is one flat Keras graph saved as `model_it_N.keras`, every member's layers
+copied under `member<k>_` with their weights (`run/combine.py rebuild`, as `client.py combine` builds
+its networks), and a `Rescaling` and an `Add` layer for the sum. The surrogate, the profile code's
+copy at double precision and the export take it as they take one network. `members_it_N.json`
+(`combine`) records the weights, the average's pilot error and offset, the kept member's pilot
+error, `used` and the reason; `pilot_it_N.csv` has the average's prediction at the pool's points
+(`pred_average`), and the log gives the verdict. The members' files, histories and metrics are as
+before; the network's history and metrics are the kept member's.
+
+**Why the check.** The average was measured on two sets of runs. Seven analytic runs with six members
+each were scored at exact posterior draws. 22 axion monodromy runs with real likelihoods and 12
+members (3–6 November 2026) were scored at the next network's pilot pool, 1200 points of the next
+members' posteriors evaluated with the true likelihood. The table gives the scatter of
+the network over the kept member's, as a geometric mean over the networks (1 where the kept member is
+used):
+
+| networks | average at every network | with the check (this setting) | networks where it is used | networks made worse by more than 5%, without / with the check |
+|---|---|---|---|---|
+| 58-parameter Gaussian (2 runs, 42 networks) | 0.68 | 0.68 | 42 (0.68) | 0 / 0 |
+| combs and egg-boxes (5 runs, 218 networks) | 0.97 | 0.99 | 9 (0.72) | 2 / 0 |
+| axion (22 runs, 185 networks) | 0.96 | 0.95 | 55 (0.85) | 32 (up to 1.56) / 0 (worst 1.03) |
+| axion, the last network scored | 0.94 | 0.92 | 9 of 22 (0.70–0.95) | 4 (up to 1.43) / 0 |
+
+Where the members are alike the average is better than any single member: errors correlated by 0.3
+give sqrt(0.3 + 0.7/6) = 0.65 for six, and no number of members gets below sqrt(0.3) = 0.55. On the
+Gaussian 0.68 of the error is about 2.2 times the boost points; on the axion runs 0.85 is about 1.4
+times, where it is used.
+
+The cut alone is not safe. A plain average dilutes a structure that only some members have found (a
+comb's amplitude to 0.4–1.7 of 2.5, 6 to 86 times worse at exact draws); the cut drops those members,
+whose pilot errors are then 10 to 100 times those of a member that has it, and a member with a false
+maximum (15 to 25 against 1.2 to 2.3 in the two axion runs above). However, on the axion runs the warm
+member is 1.5 to 2 times better than the members from random weights late in the boosts, and the
+pilot errors understate that (network 13 of one zone: 0.038 against a median 0.060 at its pilot, 0.039
+against 0.072 at the next pool), so that the cut lets the others in and the average was worse than
+the kept member at 32 of 185 networks. Gates on the spread of the pilot errors did not prevent it:
+averaging only where the median pilot error is within 1.1 times the lowest still made 3 networks
+worse, within 1.25 made 11 worse, and averaging the last network only made 4 of 22 worse. Scoring the
+average itself does: with no margin 8 axion networks were made worse (up to 1.44), since the weights
+come from the same points; with 0.1 none of 445 by more than 3%; with 0.2 none, but the average was
+used at 17 axion networks instead of 55.
+
+Built from the saved members with the code here: network 40 of the Gaussian, all six within the cut,
+0.045 at exact draws against 0.068 for the kept member; network 51 of the 20-peak comb, two members,
+0.038 against 0.048; network 30 of the 10-peak comb, the warm member alone (the others 3 to 7 times its
+error), unchanged.
+
+**In a loop (on a cluster, 27-29 November 2026).** Branches of an axion network-truth run (its true
+likelihood a saved network of an axion monodromy study, 22 parameters, so that every network is scored
+at 6656 exact posterior draws) from its eighth network, all with 12 members, `member_pilot: 100` and
+the audit off: a control that kept a member, a run that averaged and sampled its averages, and a run
+with `member_combine_sampled: kept`. Up to network 14, where one member alone resolved the comb (0.86
+at the exact draws against 2.8 for the median member), the check refused the average at every network
+and the runs were identical. From network 15 on it passed at every network but one (network 21 of the
+control, where the kept member's pilot error was low by chance):
+
+| network | kept member (control) | the control's members averaged afterwards | the run that sampled its averages |
+|---|---|---|---|
+| 15 | 0.380 | 0.297 | 0.297 |
+| 16 | 0.263 | 0.176 | 0.173 |
+| 17 | 0.227 | 0.149 | 0.135 |
+| 20 | 0.161 | 0.103 | 0.099 |
+| 25 | 0.094 | 0.075 | 0.075 |
+| 32 | 0.074 | 0.062 | |
+
+**What it costs, and `member_combine_sampled`.** Sampling the average evaluates every member it holds.
+In that run an averaged iteration took 146 minutes against 78: the tempered chain 24.4 minutes
+against 3.4 (45 steps a second against 310), the boost's mixing test (its free chain and 8192 climbs)
+40 against 4, the boost's draws and evaluations 15 against 6; the training was the same and no true
+call was added. Most of the gain is the average itself (the third column against the fourth), so by
+default (`member_combine_sampled: kept`, 28 November 2026) the average is saved as network N and the
+loop goes on sampling the kept member: its tempered chain, the boost's search and draws, and a
+continued run's acquisition (`sampled_source`). That costs nothing in the loop; the third column is
+what it gives. The log says which network the loop samples; the boost's own error and evidence are
+then the kept member's, and `hpc/analysis/evidence_summary.py` does not show that evidence as network
+N's. Everything that reads the run's networks afterwards (the report, the true check, the evidence,
+profiles, the export) reads the average, and pays for its members there once. `member_combine_sampled:
+average` samples the average in the loop as well, as the fourth column's run did; beyond network 17
+it added little (0.099 against 0.103 at network 20, the same within 1% from network 22 on), at about
+twice the time per iteration. The run with `member_combine_sampled: kept`
+saved exactly the third column up to network 20, where a new job changed its random state, and went
+on at 0.078 at network 25 against its kept member's 0.091, with iterations as long as the control's.
+The margin of 0.1 was chosen on the runs above.
+
+**Where one member stays ahead.** On two runs of a near-Gaussian 44-parameter likelihood (Euclid's
+CLOE, in whitened and in physical parameters) with 12 members, the check refused the average at all
+35 networks: the warm member stayed ahead of the members from random weights (their median pilot error
+1.2 to 2.5 times its), and the networks were the kept members, as with `keep`. The member runs' boosts
+had 0.80–0.99 of the scatter of the runs with one training at the same network, but that is the
+pilot's 1200 points per network in the training set: at the same number of posterior points the
+member runs were as good, not better, from the third or fourth network of members on (on average 1.01
+and 1.04 times the single training's scatter), both falling as the inverse square root of those
+points with the same prefactor. Only the first network of members, where all 12 start
+from random weights and the best is kept, was clearly better (0.35 and 0.66 of the single training's
+scatter, which was poor there).
+
+**The default (29 November 2026).** Since the members' trainings and their pilot are paid for anyway,
+`member_combine: auto` scores the average wherever the pilot runs. The check keeps it out while a
+structure is still being found and where one member is clearly ahead, and with
+`member_combine_sampled: kept` it costs no time in the loop. Its cost comes afterwards: whatever
+evaluates a run's networks evaluates all the members an average holds (12 times one network's cost
+with 12 members), the chains and profiles of a report on the final network among them.
+
+**With the audit (28 November 2026).** With `member_combine_sampled: kept` the audit works on the kept
+member, the network the loop samples, as it works on network N without members. Where it leaves
+that member's weights as they were, the saved average stays network N. This includes an audit that
+only adds points: its posterior pilot (`acquisition.audit.posterior`) adds them at every network, and
+they go to the next training. Where it changes the weights (a fine-tune, or a penalty trained in),
+the changed member is saved as network N in place of the average, and `members_it_N.json` says so
+(`combine.used` false, `combine.audit` true, the reason): the audit's points are trained into that
+member alone, and an average of it with members that have not seen them is not what the pilot scored.
+A continued run samples and warm-starts from that network. Until 28 November the average was replaced
+whenever the audit added points: in a branch of the axion network-truth run with the audit (its
+chain search and a posterior pilot of 150 points) the average passed at networks 16-23 and the
+unchanged kept member was saved over it every time (0.266 against 0.201 at the exact draws at network
+16). That branch resolved the comb one network later than the runs without the audit, and from network
+21 on its averages were as good as theirs (0.093, 0.085 and 0.083 at networks 21-23). In the two CLOE
+runs of 15 November the audit made no true evaluation at any of their 20 boost networks each (only at
+networks 0-1 and 0-7 of the tempered phase), so there it would cost its search only. With `member_combine_sampled: average` the setting is still
+refused with `acquisition.audit`, whose fine-tunes would train the averaged graph.
+
 ## Why several trainings
 
 A training ends in one of two states: it resolves the fine structure of the likelihood or it stays

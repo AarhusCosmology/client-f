@@ -573,6 +573,33 @@ chooses by true evaluations; read [docs/members.md](docs/members.md). Keep these
   Keep the median and the common points: a mean, or each member's own points, lets a missed peak or
   a false plateau pass as an offset. The kept network's offset is recorded, never applied.
 * `oversubscription` only warns; it changes nothing in the run.
+* `member_combine` (27 November 2026; docs/members.md, "Averaging the members"): `weighted` adds the
+  average of the members within `member_combine_within` times the lowest pilot error, weighted by 1/pilot², to
+  the pilot as a candidate (`combine_candidate`): network N is the average only if its pilot error, scored at the
+  pool as the members are, is lower than the kept member's by more than `member_combine_margin` (0.1).
+  `auto`, the default since 29 November 2026 (Steen: the standard where the members' trainings are paid for), is
+  `weighted` wherever `member_pilot` is set and `keep` otherwise; read the setting in effect from
+  `TrainingConfig.member_combine_method`, never `member_combine` itself. With `keep` the record has no `combine`,
+  `model_it_N.keras` is the kept member and the next training starts from it, as before. Keep these: the average is one flat graph (`ensemble_model`, built with
+  `run/combine.py rebuild`), never a nested model; the next training starts from the kept member and reads the
+  background from it (`warm_source`), never from the average; with `member_combine_sampled: average` the setting is
+  refused with the audit, whose fine-tunes would train the average. With `kept` the audit works on the kept member,
+  and a member it fine-tunes is saved as network N over the average (`audit_replaced` marks the record): never
+  average a fine-tuned member with members that have not seen the audit's points, since the pilot scored them before
+  the audit. Decide by the member's weights (`weights_digest` before and after), not by whether the audit added
+  points: its posterior pilot adds some at every network, and keying on that replaced every average (axion audit
+  branch, 28 November 2026). Do not drop the check or average all members: a plain average dilutes a
+  structure only some members have found (6 to 86 times the kept member's error at exact draws), and with the cut
+  alone the average was worse than the kept member at 32 of 185 networks of 22 real axion runs (up to 1.56 times,
+  last networks included), where the warm member had learnt more than the others; with the check, none of 445
+  networks by more than 3%. Gates on the spread of the members' pilot errors did not prevent it.
+  `member_combine_sampled: kept`, the default (Steen, 28 November 2026), saves the average as network N and keeps
+  the loop on the kept member (the in-memory `model` stays it; a continued run loads `sampled_source`); a record
+  without `sampled` (written before the key) was sampled as the average. Every place in the loop that samples
+  network N must take the network from there, never `model_it_N.keras` directly, or a continued run samples
+  the average that a fresh one did not; `hpc/analysis/evidence_summary.py` (`loop_sampled_member`) leaves out the
+  boost's evidence of such a network, which is the member's. Sampling an average cost 1.9 times the iteration on
+  a 22-parameter run with 12 members (docs/members.md, "In a loop").
 * Devices (`utils/devices.py`, docs/members.md "On GPUs"). Rank 0 and the member ranks take one GPU
   each, with memory growth, and every other rank hides the GPUs before the likelihood is built.
   A process's GPU is its place among the TensorFlow processes of its node (`gpu_slot`), never its rank

@@ -623,6 +623,13 @@ def run_pilot(cfg, run, iteration, results, region_path, dataset_inputs, dataset
                   pilot_points=int(len(points)), pilot_per_member=cfg.training.member_pilot, pilot_depth=depth,
                   best=best, margin=cfg.training.member_margin, failed=[d["member"] for d in failed],
                   members=[{k: v for k, v in r.items() if k not in ("inputs", "targets")} for r in results])
+    average = None
+    method = getattr(cfg.training, "member_combine_method", getattr(cfg.training, "member_combine", "keep"))
+    if method in ("weighted", "auto"):                    # auto: weighted, since the pilot runs
+        record["combine"], average = combine_candidate(
+            predictions, truth, best, depth, scores, kept, cfg.training.member_combine_within,
+            cfg.training.member_combine_margin, score=score, ignore=ignore)
+        record["combine"]["sampled"] = getattr(cfg.training, "member_combine_sampled", "kept")
     members_dir = run.trained_models_dir / "members"
     with atomic_path(members_dir / f"members_it_{iteration}.json") as temporary:
         Path(temporary).write_text(json.dumps(record, indent=1) + "\n")
@@ -634,12 +641,174 @@ def run_pilot(cfg, run, iteration, results, region_path, dataset_inputs, dataset
         frame[f"derived:{name}"] = derived[:, j]
     for k, pred in predictions.items():
         frame[f"pred_member{k}"] = pred
+    if average is not None:
+        frame["pred_average"] = average
     with atomic_path(members_dir / f"pilot_it_{iteration}.csv") as temporary:
         frame.to_csv(temporary, index=False)
     print_master(pilot_line(scores, errors, own, warm, score, reason))
     print_master(f"   the kept network's offset at the pilot's points: {errors[kept]['offset']:+.3g} "
                  f"+- {errors[kept]['offset_error']:.2g} (a constant: it shifts the evidence, not the posterior)")
+    if "combine" in record:
+        print_master(combine_line(record["combine"], kept))
     return kept, record, inputs, targets, derived
+
+
+# ---- Averaging the members (training.member_combine: weighted; docs/members.md) ----
+# The members' average, weighted by 1 / pilot error^2 over the members whose pilot error is
+# within `within` times the lowest, is one more candidate of the pilot: it is scored at the pool's
+# points as the members are, and network N is the average only if its pilot error is lower than
+# the kept member's by more than `margin`. The cut alone does not protect a member that has learnt
+# more than the others: on 22 axion runs with 12 members the warm member was 1.5-2 times better
+# than the others late in the boosts, the pilot errors understated that, and the average was worse
+# than the kept member at 32 of 185 networks (docs/members.md). The kept member stays the one the
+# next training starts from.
+
+def combine_candidate(predictions, truth, best, depth, scores, kept, within, margin, score="corrected",
+                      ignore=None):
+    """(combine record, prediction): the members' average as one more candidate of the pilot.
+    Its weights are combine_weights(scores, within); it is scored at the pool's points as the
+    members are (pilot_errors, `score`), and it is used (record["used"]) only if its pilot error is
+    lower than the kept member's by more than `margin` (a fraction), as a member from random
+    weights replaces the warm one (choose_by_pilot). prediction is the average's ln L at the pool's
+    points, or None when fewer than two members are within the cut."""
+    weights = combine_weights(scores, within)
+    record = dict(method="weighted", within=float(within), margin=float(margin),
+                  weights={str(k): w for k, w in weights.items()}, kept_pilot_error=float(scores[kept]),
+                  used=False)
+    if len(weights) < 2:
+        record["reason"] = f"only member {next(iter(weights))} is within {within:g} times the lowest pilot error"
+        return record, None
+    prediction = sum(w * np.asarray(predictions[k], float) for k, w in weights.items())
+    error = pilot_errors({"average": prediction}, truth, best, depth, ignore=ignore)["average"]
+    record.update(pilot_error=float(error[score]), offset=error["offset"], offset_error=error["offset_error"])
+    record["used"] = bool(error[score] < (1.0 - margin) * scores[kept])
+    record["reason"] = (f"its pilot error {error[score]:.3g} is {'' if record['used'] else 'not '}lower than the "
+                        f"kept member's {scores[kept]:.3g} by more than {100 * margin:g}%")
+    return record, prediction
+
+
+def combine_weights(scores, within):
+    """{member: weight}: 1 / score^2, normalised, over the members with a finite score at most
+    `within` times the lowest; the others are left out. A lowest score of 0 gives that member alone."""
+    finite = {int(k): float(v) for k, v in scores.items() if np.isfinite(v)}
+    if not finite:
+        raise RuntimeError("no member of this training has a pilot error")
+    lowest = min(finite.values())
+    if lowest <= 0.0:
+        return {min(k for k, v in finite.items() if v == lowest): 1.0}
+    chosen = {k: 1.0 / v ** 2 for k, v in finite.items() if v <= within * lowest}
+    total = sum(chosen.values())
+    return {k: chosen[k] / total for k in sorted(chosen)}
+
+
+def combine_line(combine, kept):
+    """The log line of the members' average (a combine_candidate record): its weights and whether
+    network N is the average."""
+    weights = combine["weights"]
+    if len(weights) < 2:
+        return f"   Members not averaged: {combine['reason']}; the network is the kept member {kept}"
+    shares = ", ".join(f"{k} {float(w):.3f}" for k, w in sorted(weights.items(), key=lambda kv: int(kv[0])))
+    head = (f"   Members' average ({len(weights)} within {combine['within']:g} times the lowest pilot error, "
+            f"weights 1/pilot^2: {shares}): ")
+    if combine["used"]:
+        sampled = ("; the loop samples the kept member, the average is saved as the network"
+                   if combine.get("sampled") == "kept" else "")
+        return head + f"used, {combine['reason']}; the next training starts from the kept member {kept}" + sampled
+    return head + f"not used, {combine['reason']}; the network is the kept member {kept}"
+
+
+def ensemble_model(model_paths, weights):
+    """One flat Keras graph whose output is sum_k weights[k] * member k's output: every member's
+    layers copied under `member<k>_` with their weights (run/combine.py `rebuild`, as `client.py
+    combine` builds its networks), so that the consumers of a saved network (the surrogate, the
+    profile code's double-precision copy, the export) take it as they take one network.
+    model_paths and weights are {member: path} and {member: weight}."""
+    import tensorflow as tf
+
+    from model.network import load_model
+    from run.combine import rebuild
+
+    members = sorted(int(k) for k in weights)
+    first = load_model(model_paths[members[0]])
+    x = tf.keras.Input(shape=first.inputs[0].shape[1:], name="parameters")
+    scaled = []
+    for k in members:
+        out = rebuild(load_model(model_paths[k]), x, f"member{k}_")
+        scaled.append(tf.keras.layers.Rescaling(float(weights[k]), name=f"member{k}_weight")(out))
+    out = scaled[0] if len(scaled) == 1 else tf.keras.layers.Add(name="member_average")(scaled)
+    return tf.keras.Model(x, out, name="member_average")
+
+
+def averaged(record):
+    """The averaged members' weights of a members_it_N.json record, or None when network N is one
+    member (no average, one member within the cut, or an average the pilot did not find better)."""
+    combine = (record or {}).get("combine")
+    if not combine or not combine.get("used") or len(combine.get("weights", {})) < 2:
+        return None
+    return {int(k): float(w) for k, w in combine["weights"].items()}
+
+
+def warm_source(trained_models_dir, iteration):
+    """The network a training after network `iteration` starts from (and reads its background
+    from): network `iteration` itself, or its kept member when network `iteration` is the members'
+    average, which no training can start from."""
+    trained_models_dir = Path(trained_models_dir)
+    network = trained_models_dir / f"model_it_{iteration}.keras"
+    path = trained_models_dir / "members" / f"members_it_{iteration}.json"
+    if not path.exists():
+        return network
+    record = json.loads(path.read_text())
+    if averaged(record) is None:
+        return network
+    return trained_models_dir / "members" / f"model_it_{iteration}_member{int(record['kept'])}.keras"
+
+
+def sampled_member(record):
+    """The kept member the loop samples in place of network N (member_combine_sampled: kept), or
+    None when the loop samples network N itself (one member, or an average it samples)."""
+    if averaged(record) is None or record["combine"].get("sampled") != "kept":
+        return None
+    return int(record["kept"])
+
+
+def sampled_source(trained_models_dir, iteration):
+    """The network the loop samples at iteration `iteration` (its tempered chain, the boost's
+    search and draws, a continued run's acquisition): network `iteration`, or its kept member when
+    network `iteration` is an average saved only (member_combine_sampled: kept)."""
+    trained_models_dir = Path(trained_models_dir)
+    path = trained_models_dir / "members" / f"members_it_{iteration}.json"
+    member = sampled_member(json.loads(path.read_text())) if path.exists() else None
+    if member is None:
+        return trained_models_dir / f"model_it_{iteration}.keras"
+    return trained_models_dir / "members" / f"model_it_{iteration}_member{member}.keras"
+
+
+def network_is_average(trained_models_dir, iteration):
+    """Whether network `iteration` is its members' average: its pilot record's average is used."""
+    path = Path(trained_models_dir) / "members" / f"members_it_{iteration}.json"
+    return path.exists() and averaged(json.loads(path.read_text())) is not None
+
+
+def audit_replaced(trained_models_dir, iteration):
+    """After the audit (acquisition.audit with member_combine_sampled: kept) fine-tuned network
+    `iteration`'s kept member, the network the loop samples, and saved it over the average:
+    network `iteration` is now that member, so its record says the average is not used (and why).
+    The audit's points are trained into that member alone, and an average of it with members that
+    have not seen them is not what the pilot scored. Returns True when there was an average."""
+    from run.storage import atomic_path
+
+    path = Path(trained_models_dir) / "members" / f"members_it_{iteration}.json"
+    if not path.exists():
+        return False
+    record = json.loads(path.read_text())
+    if averaged(record) is None:
+        return False
+    record["combine"].update(used=False, audit=True,
+                             reason=record["combine"]["reason"] + "; then the audit fine-tuned the kept member, "
+                                    "which is the network")
+    with atomic_path(path) as temporary:
+        Path(temporary).write_text(json.dumps(record, indent=1) + "\n")
+    return True
 
 
 def pilot_line(scores, errors, own, warm, score, reason):

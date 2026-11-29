@@ -652,6 +652,62 @@ class TrainingConfig:
     # (offsets 0.1-0.5 against errors of 2-12; a false plateau stays at 12.4). The kept network's
     # offset is recorded (members_it_N.json, kept_offset) (docs/members.md).
     member_pilot_score: str = "corrected"
+    # member_combine: auto (the default) is weighted where member_pilot is set and keep otherwise;
+    # keep keeps one member as above; weighted adds the members'
+    # average (training/members.py, docs/members.md "Averaging the members") to the pilot as one
+    # more candidate: weighted by 1 / pilot error^2 over the members whose pilot error is at most
+    # member_combine_within times the lowest, and scored at the pool's points as the members are.
+    # Network N is the average only if its pilot error is lower than the kept member's by more than
+    # member_combine_margin (a fraction); otherwise it is the kept member. The kept member is still
+    # chosen and the next training starts from it, never from the average. Needs member_pilot. With
+    # acquisition.audit the audit works on the kept member, and a network it fine-tunes is that member,
+    # not the average; refused with member_combine_sampled: average, whose loop samples the average.
+    #
+    # WHY. At exact posterior draws of seven analytic runs with six members (27 November 2026,
+    # docs/members.md): where the members are equally good (a 58-parameter Gaussian, errors
+    # correlated by 0.3) the average had 0.68 of the kept member's scatter, about 2.2 times the
+    # boost points. Where only some members have found a structure the plain average diluted it (a
+    # comb's amplitude to 0.4-1.7 of 2.5, 6 to 86 times worse). The cut at `within` drops those
+    # members and a member with a false maximum, but it does not protect a member that has learnt
+    # more than the others: on 22 axion runs with 12 members (the next network's pilot pool as test
+    # set) the warm member was 1.5-2 times better than the others late in the boosts, the pilot
+    # errors understated that, and the average was worse than the kept member by more than 5% at
+    # 32 of 185 networks (up to 1.56 times), the last networks included; gates on the spread of the
+    # pilot errors did not prevent it. With the check at a margin of 0.1 no network of 445 (toy and
+    # axion) was made worse by more than 3%; the average was used at all 42 Gaussian networks (0.68)
+    # and at 55 of 185 axion networks (0.85); a margin of 0 let 8 worse axion networks through.
+    #
+    # WHY auto (Steen, 29 November 2026: the standard wherever the members' trainings are paid for).
+    # On Grendel (docs/members.md "In a loop") the check refused the average until the axion
+    # network-truth run had resolved its comb (networks 8-14), then used it at all networks but one
+    # (15-32): 0.63-0.86 of the kept member's scatter at exact posterior draws, with
+    # member_combine_sampled: kept at no extra time per iteration, and with the audit as well. In the two CLOE runs, where the warm
+    # member stayed ahead of the members from random weights, it refused the average at every
+    # network, so the networks were the kept members as with keep.
+    member_combine: str = "auto"
+    member_combine_within: float = 2.0
+    member_combine_margin: float = 0.1
+    # member_combine_sampled: which network the loop itself samples where network N is the average
+    # (its tempered chain, the boost's mode search and draws, a continued run's acquisition): kept
+    # (the default), the kept member, whose file is beside it, with the average only saved, as
+    # model_it_N.keras, for everything that reads a run's networks afterwards; or average.
+    #
+    # WHY kept (Steen, 28 November 2026: the averaged run is too expensive). Sampling the average
+    # evaluates every member it holds. On the axion network-truth run with 12 members (Grendel,
+    # 27-28 November 2026; docs/members.md) an averaged iteration took 146 minutes against 78:
+    # the tempered chain 24.4 minutes against 3.4, the boost's mixing test 40 against 4, its
+    # draws 15 against 6; the training is the same. The control run's own members averaged after
+    # the fact were nearly as good as the networks of the run that sampled its averages (0.176
+    # against 0.173 at network 16, 0.149 against 0.135 at 17), so most of the gain is the average
+    # itself, not the boosts drawn from it.
+    member_combine_sampled: str = "kept"
+
+    @property
+    def member_combine_method(self):
+        """member_combine in effect: auto is weighted where the pilot runs (member_pilot), else keep."""
+        if self.member_combine == "auto":
+            return "weighted" if self.member_pilot else "keep"
+        return self.member_combine
 
     @classmethod
     def from_dict(cls, d):
@@ -690,6 +746,22 @@ class TrainingConfig:
         pilot_score = str(d.get("member_pilot_score", "corrected"))
         if pilot_score not in ("corrected", "rms"):
             raise ValueError("training.member_pilot_score must be corrected or rms")
+        combine = str(d.get("member_combine", "auto"))
+        if combine not in ("auto", "keep", "weighted"):
+            raise ValueError("training.member_combine must be auto, keep or weighted")
+        within = float(d.get("member_combine_within", 2.0))
+        if not within >= 1.0:
+            raise ValueError("training.member_combine_within must be at least 1 (1: the best members only)")
+        combine_margin = float(d.get("member_combine_margin", 0.1))
+        if not 0.0 <= combine_margin < 1.0:
+            raise ValueError("training.member_combine_margin must be in [0, 1) (the fraction by which the average's "
+                             "pilot error must be lower than the kept member's)")
+        sampled = str(d.get("member_combine_sampled", "kept"))
+        if sampled not in ("average", "kept"):
+            raise ValueError("training.member_combine_sampled must be average or kept")
+        if combine == "weighted" and not pilot:
+            raise ValueError("training.member_combine: weighted needs training.member_pilot (the weights are the "
+                             "members' pilot errors)")
         if not factor >= 1.0:
             raise ValueError("training.augment_schedule_factor must be at least 1 (1: the ordinary schedule)")
         return cls(
@@ -704,6 +776,10 @@ class TrainingConfig:
             member_pilot_walkers=pilot_walkers,
             member_pilot_depth=None if pilot_depth is None else float(pilot_depth),
             member_pilot_score=pilot_score,
+            member_combine=combine,
+            member_combine_within=within,
+            member_combine_margin=combine_margin,
+            member_combine_sampled=sampled,
             learning_rate=float(d["learning_rate"]),
             loss=str(d["loss"]),
             sigma_level=float(d["sigma_level"]),
@@ -935,6 +1011,15 @@ class Config:
         if config.training.members > 1 and config.acquisition.boost is None:
             raise ValueError("training.members acts only on networks trained on boost points: it needs "
                              "acquisition.boost")
+        # With member_combine_sampled: kept the audit works on the kept member, the network the loop
+        # samples, and a member it fine-tunes is network N in place of the average (client.py,
+        # training/members.py audit_replaced). With average its fine-tunes would train the average.
+        if (config.training.member_combine_method == "weighted" and config.acquisition.audit is not None
+                and config.training.member_combine_sampled == "average"):
+            raise ValueError("the members' average (training.member_combine: weighted, or auto with member_pilot) "
+                             "with member_combine_sampled: average cannot be used "
+                             "with acquisition.audit: the audit's fine-tunes would train the members' average "
+                             "(member_combine_sampled: kept, the default, can)")
         return config
 
     @classmethod

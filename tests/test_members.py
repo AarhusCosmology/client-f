@@ -462,3 +462,227 @@ class MemberChain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Combine(unittest.TestCase):
+    """training.member_combine: weighted (docs/members.md, "Averaging the members")."""
+
+    def test_weights_are_one_over_the_square_within_the_cut(self):
+        w = members.combine_weights({0: 0.10, 1: 0.12, 2: 0.19, 3: 0.21, 4: np.nan}, within=2.0)
+        self.assertEqual(sorted(w), [0, 1, 2])               # 0.21 > 2 x 0.10, NaN never weighted
+        raw = {0: 1 / 0.10 ** 2, 1: 1 / 0.12 ** 2, 2: 1 / 0.19 ** 2}
+        for k, v in w.items():
+            self.assertAlmostEqual(v, raw[k] / sum(raw.values()))
+        self.assertAlmostEqual(sum(w.values()), 1.0)
+
+    def test_a_member_with_a_false_maximum_or_without_the_structure_gets_nothing(self):
+        # the axion pilot: a false maximum scored 16 against 1.2-2.3; a comb found by one member
+        self.assertNotIn(0, members.combine_weights({0: 16.1, 1: 2.26, 2: 2.0, 3: 2.3}, within=2.0))
+        self.assertEqual(members.combine_weights({0: 0.0032, 1: 0.0099, 2: 0.0098}, within=2.0), {0: 1.0})
+
+    def test_a_zero_score_and_no_score(self):
+        self.assertEqual(members.combine_weights({0: 0.3, 1: 0.0, 2: 0.0}, within=2.0), {1: 1.0})
+        with self.assertRaises(RuntimeError):
+            members.combine_weights({0: np.nan}, within=2.0)
+
+    @staticmethod
+    def pool(n=1200, seed=11):
+        """A pilot pool on a 3-parameter Gaussian: points, truth, best and depth."""
+        rng = np.random.default_rng(seed)
+        x = rng.normal(size=(n, 3))
+        truth = -0.5 * (x ** 2).sum(1) - 40.0
+        return rng, x, truth, float(truth.max()), 10.0
+
+    def candidate(self, predictions, truth, best, depth, kept=0, within=2.0, margin=0.1):
+        scores = members.pilot_scores(predictions, truth, best, depth, score="corrected")
+        return members.combine_candidate(predictions, truth, best, depth, scores, kept, within, margin)
+
+    def test_the_average_of_alike_members_is_used(self):
+        # six members with independent errors of 0.1: the average's is 0.1 / sqrt(6) at the pool
+        rng, x, truth, best, depth = self.pool()
+        predictions = {k: truth + rng.normal(0, 0.1, len(truth)) for k in range(6)}
+        record, average = self.candidate(predictions, truth, best, depth)
+        self.assertTrue(record["used"], record)
+        self.assertEqual(len(record["weights"]), 6)
+        self.assertLess(record["pilot_error"], 0.6 * record["kept_pilot_error"])
+        self.assertEqual(members.averaged(dict(kept=0, combine=record)), {k: record["weights"][str(k)] for k in range(6)})
+        np.testing.assert_allclose(average, sum(record["weights"][str(k)] * predictions[k] for k in range(6)))
+        # the same average at a margin it does not beat is not used
+        record, _ = self.candidate(predictions, truth, best, depth, margin=0.9)
+        self.assertFalse(record["used"])
+        self.assertIsNone(members.averaged(dict(kept=0, combine=record)))
+
+    def test_the_average_does_not_dilute_a_member_that_has_learnt_more(self):
+        # the axion case: the kept member is right at a fifth of the pool (a structure the others
+        # have half learnt) and the others are within the cut; the average is worse than the kept member
+        rng, x, truth, best, depth = self.pool()
+        region = x[:, 0] > 0.85
+        predictions = {0: truth + rng.normal(0, 0.05, len(truth))}
+        for k in range(1, 12):
+            predictions[k] = truth + rng.normal(0, 0.05, len(truth)) - 0.4 * region
+        record, average = self.candidate(predictions, truth, best, depth, within=1e6)
+        self.assertEqual(len(record["weights"]), 12)
+        self.assertFalse(record["used"], record)
+        self.assertGreater(record["pilot_error"], record["kept_pilot_error"])
+        self.assertIsNone(members.averaged(dict(kept=0, combine=record)))
+        self.assertIn("not used", members.combine_line(record, 0))
+
+    def test_one_member_within_the_cut_is_no_candidate(self):
+        rng, x, truth, best, depth = self.pool()
+        predictions = {0: truth + rng.normal(0, 0.01, len(truth)), 1: truth + rng.normal(0, 1.0, len(truth))}
+        record, average = self.candidate(predictions, truth, best, depth)
+        self.assertIsNone(average)
+        self.assertFalse(record["used"])
+        self.assertEqual(list(record["weights"]), ["0"])
+        self.assertIn("Members not averaged: only member 0", members.combine_line(record, 0))
+
+    def test_the_record_says_whether_the_network_is_an_average(self):
+        self.assertIsNone(members.averaged(dict(kept=0)))
+        self.assertIsNone(members.averaged(dict(kept=0, combine=dict(weights={"0": 1.0}, used=False))))
+        self.assertIsNone(members.averaged(dict(kept=2, combine=dict(weights={"2": 0.6, "4": 0.4}, used=False))))
+        self.assertEqual(members.averaged(dict(kept=2, combine=dict(weights={"2": 0.6, "4": 0.4}, used=True))),
+                         {2: 0.6, 4: 0.4})
+
+    def test_the_next_training_starts_from_the_kept_member(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "members").mkdir()
+            self.assertEqual(members.warm_source(d, 7), d / "model_it_7.keras")           # no members
+            (d / "members" / "members_it_7.json").write_text(json.dumps(dict(kept=3)))
+            self.assertEqual(members.warm_source(d, 7), d / "model_it_7.keras")           # one kept
+            combine = dict(method="weighted", weights={"3": 0.7, "5": 0.3}, used=False)
+            (d / "members" / "members_it_7.json").write_text(json.dumps(dict(kept=3, combine=combine)))
+            self.assertEqual(members.warm_source(d, 7), d / "model_it_7.keras")           # average not used
+            (d / "members" / "members_it_7.json").write_text(json.dumps(dict(kept=3, combine=dict(combine, used=True))))
+            self.assertEqual(members.warm_source(d, 7), d / "members" / "model_it_7_member3.keras")
+
+    def test_the_loop_samples_the_kept_member_where_the_average_is_saved_only(self):
+        sys.path.insert(0, str(ROOT / "hpc" / "analysis"))       # as tests/test_hpc_evidence.py
+        from evidence_summary import loop_sampled_member
+
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            models = run / "trained_models"
+            (models / "members").mkdir(parents=True)
+            record = models / "members" / "members_it_7.json"
+            self.assertEqual(members.sampled_source(models, 7), models / "model_it_7.keras")     # no members
+            self.assertIsNone(loop_sampled_member(run, 7))
+            combine = dict(method="weighted", weights={"3": 0.7, "5": 0.3}, used=True, sampled="average")
+            for change, member in ((dict(), None),                                   # the average is sampled
+                                   (dict(sampled="kept", used=False), None),          # no average
+                                   (dict(sampled="kept", weights={"3": 1.0}), None),  # one member
+                                   (dict(sampled="kept"), 3)):
+                record.write_text(json.dumps(dict(kept=3, combine=dict(combine, **change))))
+                self.assertEqual(members.sampled_member(json.loads(record.read_text())), member, change)
+                self.assertEqual(loop_sampled_member(run, 7), member, change)
+                self.assertEqual(members.sampled_source(models, 7), models / "model_it_7.keras" if member is None
+                                 else models / "members" / "model_it_7_member3.keras")
+                # the next training starts from the kept member whichever network is sampled
+                self.assertEqual(members.warm_source(models, 7), models / "model_it_7.keras"
+                                 if members.averaged(json.loads(record.read_text())) is None
+                                 else models / "members" / "model_it_7_member3.keras")
+            self.assertIn("the loop samples the kept member",
+                          members.combine_line(dict(combine, sampled="kept", within=2.0, reason="r"), 3))
+            self.assertNotIn("the loop samples", members.combine_line(dict(combine, within=2.0, reason="r"), 3))
+
+    def test_the_average_is_one_flat_network_that_saves_reloads_and_copies(self):
+        import tensorflow as tf
+
+        from model.network import build_model, copy_model_dtype, fit_background, load_model
+        from run.storage import save_model
+        from training.audit import _predict
+
+        tf.keras.utils.set_random_seed(5)
+        rng = np.random.default_rng(3)
+        x = rng.normal(size=(400, 3)).astype("float32")
+        y = -0.5 * (x ** 2).sum(1) - 40.0
+        background = fit_background(x, y, depth=10.0)
+        test = rng.normal(size=(200, 3)).astype("float32")
+        with tempfile.TemporaryDirectory() as d:
+            paths = {}
+            for k in (0, 2, 5):
+                net = build_model(x, y, 2, 12, "alsing", background=background)
+                paths[k] = str(Path(d) / f"model_it_1_member{k}.keras")
+                save_model(net, Path(paths[k]))
+            weights = {0: 0.5, 2: 0.3, 5: 0.2}
+            expected = sum(w * _predict(load_model(paths[k]), test) for k, w in weights.items())
+            average = members.ensemble_model(paths, weights)
+            self.assertFalse(any(isinstance(layer, tf.keras.Model) for layer in average.layers))   # flat
+            save_model(average, Path(d) / "model_it_1.keras")
+            loaded = load_model(Path(d) / "model_it_1.keras")
+            np.testing.assert_allclose(_predict(loaded, test), expected, rtol=0, atol=1e-4)
+            expected64 = sum(w * _predict(copy_model_dtype(load_model(paths[k]), "float64"), test)
+                             for k, w in weights.items())
+            # the weights are held at single precision: 1e-8 of the value, far below a network's own rounding
+            np.testing.assert_allclose(_predict(copy_model_dtype(loaded, "float64"), test), expected64, rtol=0,
+                                       atol=1e-5)
+
+    def test_the_setting(self):
+        import yaml
+
+        from config.config import Config
+
+        default = TrainingConfig.from_dict(dict(TRAINING))
+        self.assertEqual((default.member_combine, default.member_combine_method), ("auto", "keep"))
+        # auto (the default): the average is a candidate wherever the pilot runs, and never without it
+        piloted = TrainingConfig.from_dict(dict(TRAINING, members=6, member_pilot=100))
+        self.assertEqual((piloted.member_combine, piloted.member_combine_method), ("auto", "weighted"))
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, members=6)).member_combine_method, "keep")
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, members=6, member_pilot=100,
+                                                       member_combine="keep")).member_combine_method, "keep")
+        cfg = TrainingConfig.from_dict(dict(TRAINING, members=6, member_pilot=100, member_combine="weighted",
+                                            member_combine_within=1.5))
+        self.assertEqual((cfg.member_combine, cfg.member_combine_within, cfg.member_combine_margin),
+                         ("weighted", 1.5, 0.1))
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, members=6, member_pilot=100, member_combine="weighted",
+                                                       member_combine_margin=0.0)).member_combine_margin, 0.0)
+        self.assertEqual(cfg.member_combine_sampled, "kept")                         # the default: cheap
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, members=6, member_pilot=100, member_combine="weighted",
+                                                       member_combine_sampled="average")).member_combine_sampled, "average")
+        for bad in (dict(members=6, member_pilot=100, member_combine="weighted", member_combine_sampled="both"),
+                    dict(members=6, member_pilot=100, member_combine="mean"),
+                    dict(members=6, member_combine="weighted"),                       # needs the pilot
+                    dict(members=6, member_pilot=100, member_combine="weighted", member_combine_within=0.9),
+                    dict(members=6, member_pilot=100, member_combine="weighted", member_combine_margin=-0.1),
+                    dict(members=6, member_pilot=100, member_combine="weighted", member_combine_margin=1.0)):
+            with self.assertRaises(ValueError):
+                TrainingConfig.from_dict(dict(TRAINING, **bad))
+        raw = yaml.safe_load((ROOT / "docs/site/examples/gaussian_client.yaml").read_text())
+        raw["acquisition"]["boost"] = dict(n=24, start_iteration=1)
+        raw["training"].update(members=3, member_pilot=12, member_combine="weighted")
+        self.assertEqual(Config.from_dict(raw).training.member_combine, "weighted")
+        raw["acquisition"]["audit"] = {}
+        self.assertIsNotNone(Config.from_dict(raw).acquisition.audit)                 # on the kept member
+        raw["training"]["member_combine_sampled"] = "average"
+        with self.assertRaises(ValueError):                                           # its fine-tunes
+            Config.from_dict(raw)
+        del raw["training"]["member_combine"]                                         # auto: weighted too
+        with self.assertRaises(ValueError):
+            Config.from_dict(raw)
+        raw["training"]["member_combine"] = "keep"
+        self.assertEqual(Config.from_dict(raw).training.member_combine_method, "keep")
+
+    def test_a_network_the_audit_fine_tuned_is_its_kept_member(self):
+        with tempfile.TemporaryDirectory() as d:
+            models = Path(d)
+            (models / "members").mkdir()
+            record = models / "members" / "members_it_7.json"
+            self.assertFalse(members.audit_replaced(models, 7))                                   # no members
+            self.assertFalse(members.network_is_average(models, 7))
+            record.write_text(json.dumps(dict(kept=3)))
+            self.assertFalse(members.audit_replaced(models, 7))                                   # no average
+            self.assertFalse(members.network_is_average(models, 7))
+            combine = dict(method="weighted", weights={"3": 0.7, "5": 0.3}, used=True, sampled="kept", reason="r")
+            record.write_text(json.dumps(dict(kept=3, combine=combine)))
+            self.assertTrue(members.network_is_average(models, 7))
+            self.assertEqual(members.sampled_source(models, 7), models / "members" / "model_it_7_member3.keras")
+            self.assertTrue(members.audit_replaced(models, 7))
+            self.assertFalse(members.network_is_average(models, 7))
+            after = json.loads(record.read_text())
+            self.assertEqual((after["combine"]["used"], after["combine"]["audit"]), (False, True))
+            self.assertIn("the audit fine-tuned the kept member", after["combine"]["reason"])
+            self.assertIsNone(members.averaged(after))
+            # network 7 is the fine-tuned member, saved as model_it_7.keras: sampled and warm-started from there
+            self.assertEqual(members.sampled_source(models, 7), models / "model_it_7.keras")
+            self.assertEqual(members.warm_source(models, 7), models / "model_it_7.keras")
+            self.assertFalse(members.audit_replaced(models, 7))                                   # once

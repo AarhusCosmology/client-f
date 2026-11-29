@@ -861,8 +861,11 @@ def run_client(args):
             # here, and this one training starts from random weights.
             background = None
             cold_start = False
-            # Loaded once, by whichever of the background and the warm start needs it first.
-            previous_model_path = run.trained_models_dir / f"model_it_{iteration - 1}.keras"
+            # Loaded once, by whichever of the background and the warm start needs it first. When
+            # the previous network is the members' average (training.member_combine), its kept member.
+            from training.members import warm_source
+
+            previous_model_path = warm_source(run.trained_models_dir, iteration - 1)
             previous_model = None
             if (cfg.acquisition.boost is not None
                     and cfg.acquisition.boost.background == "quadratic"
@@ -1165,7 +1168,7 @@ def run_client(args):
             if master and should_train and member_results:
                 from training.members import kept_network, run_pilot
 
-                kept, _, pilot_inputs, pilot_targets, pilot_derived = run_pilot(
+                kept, pilot_record, pilot_inputs, pilot_targets, pilot_derived = run_pilot(
                     cfg, run, iteration, member_results,
                     None if region is None else run.run_dir / "boost" / f"region_it_{iteration}.npz",
                     dataset.inputs, dataset.targets, list(likelihood.param_names),
@@ -1186,6 +1189,21 @@ def run_client(args):
                         iteration=iteration, epoch=training_metrics["epoch"], loss=training_metrics["loss"],
                         val_loss=training_metrics["val_loss"], training_time=training_time)
                     metrics_tracker.save_all_metrics()
+                # training.member_combine: weighted. Network N becomes the members' average (one
+                # flat graph) when the pilot found it better than the kept member by more than
+                # member_combine_margin; its history and metrics stay the kept member's, from
+                # which the next training starts (warm_source). With member_combine_sampled: kept
+                # the average is saved only, and the loop goes on sampling the kept member
+                # (`model` stays it; a continued run loads it by sampled_source).
+                from training.members import averaged, ensemble_model, sampled_member
+
+                weights = averaged(pilot_record)
+                if weights is not None:
+                    paths = {r["member"]: r["model_path"] for r in member_results}
+                    average = ensemble_model(paths, weights)
+                    save_model(average, model_path)
+                    if sampled_member(pilot_record) is None:
+                        model = average
             elif master:
                 if get_size() > 1:
                     dispatch_pilot(_get_communicator(), {}, evaluate=False)
@@ -1263,6 +1281,13 @@ def run_client(args):
                         seed=None if cfg.seed is None else cfg.seed + 104729 * (iteration + 1))
 
                 chain_search = dict(peaks=chain_summits, cloud=True)
+            # The audited network's weights before the audit: with member_combine_sampled: kept an
+            # audit that only adds points leaves the members' average as network N (below).
+            audit_digest = None
+            if run_audit:
+                from training.audit import weights_digest
+
+                audit_digest = weights_digest(model)
             audited = audit_network(
                 cfg, likelihood, master, run_audit=run_audit,
                 evaluation_journal=run.run_dir / "audit" / f"audit_evaluations_it_{iteration}.jsonl",
@@ -1291,7 +1316,25 @@ def run_client(args):
                         f"{len(dataset.inputs)} training samples"
                     )
                 if len(audit_targets) or audit_report["penalized"] or audit_report["penalties_reapplied"]:
-                    save_model(model, model_path)
+                    # training.member_combine with member_combine_sampled: kept. The audit worked on
+                    # the kept member (the network the loop samples), and network N is the members'
+                    # average. Only an audit that changed the member's weights (a fine-tune, or a
+                    # penalty trained in) makes that member network N, saved over the average, with
+                    # a record that says so. The points of an audit that changed nothing (its
+                    # posterior pilot adds some at every network) go to the next training, and the
+                    # average stays network N.
+                    from training.audit import weights_digest
+                    from training.members import audit_replaced, network_is_average
+
+                    if (network_is_average(run.trained_models_dir, iteration)
+                            and weights_digest(model) == audit_digest):
+                        print_master(f"   the audit added points but did not change network {iteration}'s kept "
+                                     f"member: network {iteration} stays the members' average")
+                    else:
+                        save_model(model, model_path)
+                        if audit_replaced(run.trained_models_dir, iteration):
+                            print_master(f"   the audit fine-tuned network {iteration}'s kept member: network "
+                                         f"{iteration} is that member, not the members' average")
                 from training.audit import save_audit
 
                 save_audit(audit_dir, iteration, likelihood.param_names,
@@ -1338,9 +1381,18 @@ def run_client(args):
         # ---- Surrogate ----
         if master:
             # Reuse the freshly trained model in memory; only load from disk for already-trained iterations.
+            # The network sampled is network N, or its kept member where network N is an average
+            # saved only (training.member_combine_sampled: kept).
+            from training.members import sampled_source
+
+            sampled_path = sampled_source(run.trained_models_dir, iteration)
             if not should_train:
                 tf.keras.backend.clear_session()
-                model = load_model(model_path)
+                model = load_model(sampled_path)
+            if sampled_path != model_path:
+                print_master(f"The loop samples {sampled_path.name}, network {iteration}'s kept member "
+                             f"(training.member_combine_sampled: kept); network {iteration} itself, "
+                             f"{model_path.name}, is the members' average")
             surrogate = SurrogateLikelihood(
                 model=model,
                 metadata=surrogate_metadata,

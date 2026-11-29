@@ -86,6 +86,20 @@ def refused_value_of(run):
         return None
 
 
+def loop_sampled_member(run, iteration):
+    """The kept member the loop sampled in place of network `iteration`, where that network is the
+    members' average saved only (training.member_combine_sampled: kept; the rule of
+    training/members.py sampled_member), or None."""
+    try:
+        record = json.loads((Path(run) / "trained_models" / "members" / f"members_it_{iteration}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    combine = record.get("combine") or {}
+    if not combine.get("used") or len(combine.get("weights", {})) < 2 or combine.get("sampled") != "kept":
+        return None
+    return int(record["kept"])
+
+
 def correction(file, rng, repeats=2000, refused_value=None):
     """ln <exp(truth - network)> at the posterior samples of a true check, its bootstrap error,
     the effective number of samples, and the scatter and mean of truth - network.
@@ -301,7 +315,12 @@ def collect(run):
     for iteration, row in rows.items():
         row["best"].sort(key=lambda e: (e["tag"] != "", e["tag"], -e["n_live"]))
         boost = run / "boost" / f"boost_it_{iteration}.json"
-        if boost.exists():
+        member = loop_sampled_member(run, iteration)
+        if member is not None:
+            # training.member_combine_sampled: kept. The boost's evidences are the kept member's,
+            # whose chain it bridged, not those of network N, the members' average.
+            row["boost_of_member"] = member
+        elif boost.exists():
             modes = json.loads(boost.read_text())["modes"]
             values = np.array([m["log_evidence"] for m in modes if "log_evidence" in m], float)
             if len(values) == len(modes):
@@ -388,6 +407,10 @@ def main():
                               unrecorded_sampler=row.get("unrecorded_sampler") if corrected is not None else None))
     notes = []
     for iteration, row in rows.items():
+        if row.get("boost_of_member") is not None:
+            notes.append(f"- network {iteration}: the members' average; the loop sampled its kept member "
+                         f"{row['boost_of_member']} (training.member_combine_sampled: kept), so the boost's evidence is that "
+                         "member's and is not shown.")
         check = row.get("true_check")
         if check and "unavailable" in check:
             notes.append(f"- network {iteration}: no correction to the true likelihood: {check['unavailable']}"

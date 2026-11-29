@@ -48,7 +48,16 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   maxima that the boost points do not see; its score leaves out each member's constant offset, which changes no posterior
   (`training.member_pilot_score`). On GPUs each TensorFlow process takes one GPU with memory growth, so that
   the members share them (`training.member_device`), the TensorFlow processes of a node in turn over its GPUs
-  ([guide](docs/members.md)).
+  ([guide](docs/members.md)). Wherever the pilot runs, the members' average, weighted by 1/pilot error², is scored at
+  the pilot as one more candidate and becomes the network where it beats the kept member by more than 10%
+  (`training.member_combine: auto`, the default; `keep` switches it off): 0.68 times the kept member's error on a
+  58-parameter Gaussian, 0.85 where it was used on real axion runs, and no network made worse by more than 3% of 445;
+  the next training still starts from the kept member. In a loop on an axion network-truth run with 12 members it
+  waited until the comb was resolved and then gave 0.63-0.86 of the kept member's error; on a near-Gaussian
+  44-parameter likelihood, where the warm member stayed ahead, it was never used. By default (`training.member_combine_sampled: kept`) the average is saved but the loop samples the kept
+  member, which avoids the 1.9 times longer iterations that sampling the average cost and kept most of the gain; with
+  `acquisition.audit` the audit works on that member, and a network it fine-tunes is the member, not the average; an audit
+  that only adds points (its posterior pilot) leaves the average.
 - **Which points.** `density_filter` selects posterior candidates by the density-deficit rule ([guide](docs/posterior_density_boost.md)).
 - **The audit in boost iterations.** `audit.chain` looks where the tempered chain's cooled walkers climb to, and `audit.posterior`
   evaluates cooled walkers and fine-tunes when the network is too high there.
