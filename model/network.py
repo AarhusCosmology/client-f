@@ -277,7 +277,7 @@ def model_background(model):
     return None
 
 
-def build_model(inputs, targets, n_layers, n_neurons, activation, background=None):
+def build_model(inputs, targets, n_layers, n_neurons, activation, background=None, scale_inputs=None):
     """
     Build a fully-connected model with input Normalization and output
     TargetDenormalization baked in.
@@ -299,6 +299,10 @@ def build_model(inputs, targets, n_layers, n_neurons, activation, background=Non
         Training targets in raw log-likelihood units.  Used only to
         compute the target mean and standard deviation for the output
         denormalization layer.
+    scale_inputs : array-like, shape (M, ndim), optional
+        Rows to adapt the input normalization to instead of `inputs` (a member's
+        input_scale, training.member_settings: scale_rows gives two rows with the moments of
+        every row of the training set or of the prior box).
     """
     target_array = np.asarray(targets, dtype=np.float64).ravel()
     if background is not None:
@@ -308,7 +312,7 @@ def build_model(inputs, targets, n_layers, n_neurons, activation, background=Non
     fit_std = float(np.std(target_array))
 
     norm = tf.keras.layers.Normalization()
-    norm.adapt(inputs)
+    norm.adapt(inputs if scale_inputs is None else np.asarray(scale_inputs, dtype=np.float32))
 
     n_features = inputs.shape[1]
     inputs = tf.keras.Input(shape=(n_features,))

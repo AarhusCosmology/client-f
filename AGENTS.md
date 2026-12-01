@@ -600,6 +600,22 @@ chooses by true evaluations; read [docs/members.md](docs/members.md). Keep these
   the average that a fresh one did not; `hpc/analysis/evidence_summary.py` (`loop_sampled_member`) leaves out the
   boost's evidence of such a network, which is the member's. Sampling an average cost 1.9 times the iteration on
   a 22-parameter run with 12 members (docs/members.md, "In a loop").
+* `member_settings` and `member_epochs_limit` (30 November 2026; docs/members.md, "Members with different
+  settings") are opt-in: without them the members train as before (`tests/mpi_members_smoke.py` case 3 compares
+  `members: 1` with no key). Rank 0 always keeps the run's settings; the list is cycled over the members from random
+  weights, and `start: warm` makes a member warm-started from network N - 1 as rank 0 is. The next training starts
+  from the kept member whatever its settings, so a member's input scale must travel with it (`transfer_warm_start`).
+  Do not make the list a default on the analytic evidence: on seven real likelihoods it found no structure earlier
+  and gave at most about 10% at 1.3-1.7 times the time per iteration (docs/members.md, "On real likelihoods").
+* `weight_decay` is 0.01 by default since 1 December 2026 (Steen; the evidence in config/config.py and
+  docs/members.md, "On real likelihoods"). It decays the Dense kernels only (not the biases or the activation's beta
+  and gamma), in the boost phase's warm-started trainings only: rank 0's from network N - 1 (`rank0_decay` in
+  client.py) and members with `start: warm` (`training.members.member_weight_decay`). Keep trainings from random
+  weights undecayed, the first after the boosts' start included: there decay from random weights stopped every
+  training from finding a comb at 0.1, and gave one real run's first boost network 11 times the control's error. Do
+  not raise the default without real runs: 0.03 and 0.1 helped some likelihoods and harmed others, and 0.01 itself
+  made a 16-parameter analytic twin with sharp kinks 15% worse and growing. Keras decays by strength times learning
+  rate per step, so a strength belongs to a schedule (a held rate decays faster).
 * Devices (`utils/devices.py`, docs/members.md "On GPUs"). Rank 0 and the member ranks take one GPU
   each, with memory growth, and every other rank hides the GPUs before the likelihood is built.
   A process's GPU is its place among the TensorFlow processes of its node (`gpu_slot`), never its rank

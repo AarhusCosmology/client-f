@@ -319,6 +319,136 @@ runs of 15 November the audit made no true evaluation at any of their 20 boost n
 networks 0-1 and 0-7 of the tempered phase), so there it would cost its search only. With `member_combine_sampled: average` the setting is still
 refused with `acquisition.audit`, whose fine-tunes would train the averaged graph.
 
+## Members with different settings (`member_settings`, 29 November 2026)
+
+Several training settings change a network's error at the posterior by factors of 2 to 6, and which value is best
+depends on the likelihood: the schedule, the input scale, the training domain and output scale, the weights kept.
+`training.member_settings` gives the members from random weights settings of their own, so that the pilot, which
+chooses by true evaluations, chooses between settings as well as between seeds, per run and per network, at no
+extra wall time when the settings cost about the same. Opt-in: without the key every member has the run's settings.
+
+```yaml
+training:
+  members: 6
+  member_pilot: 100                  # needed: the choice is by true evaluations
+  random_start_weights: last
+  member_settings:                   # cycled over members 1 .. K - 1: here 1 R, 2 H, 3 H+P, 4 SA, 5 W
+    - {}                                                   # R: the run's own settings
+    - {lr_hold: 226, lr_patience: 25}                      # H: the rate held 226 epochs, then a 25-epoch staircase
+    - {lr_hold: 226, lr_patience: 25, input_scale: prior}  # H+P: the same, inputs scaled by the prior box
+    - {input_scale: all}                                   # SA: inputs scaled by every row of the training set
+    - {start: warm, weight_decay: 0.1}                     # W: a second warm-started member, decayed
+  member_epochs_limit: 2.0           # a member stops at twice the run's staircase (802 epochs for 401)
+```
+
+This list stays opt-in. On real likelihoods (1 December 2026, below) it found no structure earlier and gave at most
+about 10% at 1.3-1.7 times the time per iteration of one training; it is for runs whose likelihood has a structure near
+its resolution threshold, as the analytic combs below had. `training.weight_decay`, 0.01 by default, decays the
+warm-started trainings in any case: rank 0 and W.
+
+- Member k takes entry (k - 1) mod the list's length; `{}` is the run's own settings. Rank 0, the warm member, always
+  has the run's settings, and the next training starts from the kept member whatever its settings
+  (`transfer_warm_start` compensates a changed input scale).
+- Keys: `lr_hold` (epochs the initial rate is held before the plateau rule may lower it; needs `lr_schedule:
+  plateau`), `lr_patience` and `lr_factor` (the member's staircase), `input_scale` (`rows`, the rows trained on, as
+  always; `all`, every row of the training set, the domain's outside included; `prior`, the uniform prior box),
+  `random_start_weights`, `weight_decay`, and `start: warm`: a member warm-started from network N - 1 as rank 0 is,
+  which keeps its last weights and trains from random weights where rank 0 does (the first training after the
+  background is fitted). Anything else is refused when the configuration is read.
+- The pilot judges every member other than rank 0 the same way, a warm-started one included; the margin protects
+  only rank 0. `members_it_N.json` records each member's `settings` and `start`, and the log lists them before the
+  training (`training.member_settings: member 1: ...`).
+- Time. The iteration waits for the slowest member. With `lr_hold: 226, lr_patience: 25` the staircase still ends at
+  epoch 401, the run's own; `training.schedule_epochs` gives a schedule's length on a loss below the plateau rule's
+  threshold. A member's own settings can still lengthen its schedule where its loss stays above the threshold (without
+  the training domain, a member on a 16-parameter likelihood with two modes ran 948 epochs against 401):
+  `member_epochs_limit` stops a member from random weights at that multiple of the run's staircase. Trainings that
+  resolve a comb run 1.7 to 2.6 times a default one by themselves, so a limit below about 2 can stop them.
+- `weight_decay` (default 0.01 since 1 December 2026; `0` gives the earlier behaviour): decoupled weight decay,
+  Keras's AdamW with Adam's betas and epsilon, of the Dense kernels only (the biases and the alsing activation's beta
+  and gamma are left alone), in the boost phase's warm-started trainings: rank 0's from network N - 1 and a member with
+  `start: warm`. Trainings from random weights are not decayed: the first after the boosts' start (where the background
+  is fitted), the members from random weights unless an entry gives its own `weight_decay`, and a `start: warm` member
+  that trains from random weights there. Neither are the ordinary loop and the audit's fine-tunes. The log says
+  `Weight decay 0.01 (...)` before each decayed training of rank 0.
+
+### Measured (offline, 29 November 2026)
+
+Members' sets were scored as the pilot scores them (`pilot_errors`, `choose_by_pilot`, `combine_candidate`, each
+member's own 100 pilot points evaluated with the true likelihood) on networks trained again on the training sets of
+network-truth and analytic runs, whose exact posterior draws give the true error. The simulated pilot errors of a
+comb run's own members agree with the ones the run logged (0.051 against 0.055, 2.07 against 2.06).
+
+- The pilot keeps the best member of a set in nearly every set: the rank correlation of its scores with the true
+  error over all 22-62 candidates of a data set is 0.87 to 1.00, and 0.48 to 0.57 only where every member is
+  unresolved and alike.
+- Single trainings from random weights, error at exact draws (work against a default training): the held rate (H)
+  resolves a 10-peak comb at its threshold in 8 of 8 seeds (default 1 of 16) at 1.06; with the prior box's input
+  scale (H+P) a 20-peak comb at 108 000 boost points in 8 of 8 (the run's own members 0 of 5; the run resolved it at
+  147 000) at 1.01. Without the hold neither input scale finds a comb (at most 2 of 8). No domain and the all-rows
+  output scale halve the error on a 31-parameter ridge but are 1.4 and 8 times worse on a 16-parameter twin and 2.1-2.2
+  times on a 22-parameter axion truth.
+- Sets of the warm member and four others, the network (the average where the check uses it) against today's warm +
+  four default members: the four settings above give 0.99 (ridge), 1.00 (twin), 0.88 (44-parameter Euclid truth),
+  0.98 (axion), 0.81 (10-peak comb) and 0.05 (20-peak comb, resolved), with the slowest member at 1.03-1.11 of a
+  default training on the smooth likelihoods (today 1.02-1.08) and 1.18 at the 10-peak comb (today 1.68, its
+  resolving member). Four members holding the rate for 300 epochs with the prior-box scale do better on smooth
+  likelihoods (Euclid 0.82, axion 0.79) at 1.2-1.7 times the slowest member's work.
+- The warm chain with weight decay (replays of eight runs' boosts with the decay switched on at a late network): 0.01
+  gave 0.61-1.01 of the undecayed chain at the last network, 0.1 gained on the Euclid truth, a Gaussian and the axion
+  (0.20-0.70) and lost on the ridge and the twin (1.43 and 4.6), and from random weights 0.1 or more found no comb (0 of
+  32; 0.01 12 of 16 against 11 of 16 without decay).
+
+### On real likelihoods (1 December 2026)
+
+Seven real runs were branched at their first network trained on boost points and continued to their last with the
+list above (6 members, pilot 100; ClientCluster's `analysis/queue_confirmation_runs.sh`): the CLOE 44-parameter
+LambdaCDM and LambdaCDM + m_nu runs, the 49-parameter Planck run, SInu + DRMD on PDP+, two axion monodromy parts of
+omega and DUNE + NSI, beside branches with the runs' own settings on the same commit (control). The error of each
+network at its boost's own points, against the control's at equal true evaluations, after the first network: 0.86-0.92
+on the 49-parameter run, 0.93-0.98 on CLOE m_nu, 0.95-1.05 on CLOE LambdaCDM, about 1 on the axion parts (whose comb
+every arm resolved at the same network as the run) and 0.9-1.2 on DUNE. At the first network, which trains from random
+weights, the best of six gave 0.4-0.6 of the control's error. An iteration took 1.3-1.7 times the control's beyond
+the slower partition the members ran on, since they wait for members from random weights (600-800 epochs against
+about 401 for the warm one), where the control trained once.
+
+One training per network with `weight_decay: 0.01` (the runs' settings otherwise) gave 0.87-0.97 of the control's
+error on CLOE LambdaCDM (networks 7-23), CLOE m_nu (10-21) and the 49-parameter run (13-21), 0.89-0.96 at the last
+networks, at the same time per iteration and the same true evaluations, with no loss growing over the run. Its first
+network, decayed from random weights after the background fit, had 11 times the control's error on CLOE LambdaCDM before
+the warm chain recovered at the next: hence decay of warm-started trainings only. With 15-20% fewer boost evaluations
+for the same error (the error falls as the inverse square root of the posterior points), this is the default since
+1 December 2026.
+
+### In branch runs (30 November 2026)
+
+Seven of those runs were branched early in their boosts and continued with 6 members and a pilot of 100 points, in
+three arms: the members as before (control), the list R, H, H+P, SA, R with `random_start_weights: last` and
+`member_epochs_limit: 2.0` (settings), and the same with `weight_decay: 0.01`, the two held members at 0 and the fifth
+member `{start: warm, weight_decay: 0.1}` (decay). The error at exact posterior draws at the last network all arms
+reached, against the control:
+
+| run (networks) | control | settings | decay | comb first resolved (control / settings / decay) |
+|---|---|---|---|---|
+| Euclid truth, 44 parameters (14-30) | 0.223 | 0.95 | 0.88 | - |
+| ridge, 31 (9-26) | 0.0091 | 1.02 | 0.64 | - |
+| twin, 16 (6-23) | 0.031 | 1.08 | 1.24 | - |
+| axion truth, 22 (8-19) | 0.126 | 1.03 | 0.85 | - |
+| 10-peak comb (3-12) | 0.0092 | 1.07 | 0.57 | 7 / 6 / 7 |
+| 15-peak comb (12-24) | 0.0087 | 0.62 | 0.44 | 20 / 14 / 16 |
+| 20-peak comb (30-43) | 0.845 | 0.0045 | 0.0045 | none by 44 / 33 / 32 (the run: 50) |
+
+- The member that resolves a comb is H+P; the pilot kept it at the resolving networks, and the warm chain kept the
+  comb from then on. On smooth likelihoods the settings arm is within the jitter between networks of the control; the
+  pilot once kept a slightly worse member (Euclid network 28, 0.31 against 0.23 for one network).
+- The mean time per iteration of the settings arm was within -5% and +8% of the control's (the +8% the 20-peak comb
+  once resolved).
+- Against the settings arm, decay gave 0.53-0.92 on the Euclid truth, the ridge, the axion truth and the 10- and
+  15-peak combs, but 1.15 on the twin, growing since network 12, where rank 0 with 0.01 was kept at 17 of 18
+  networks. The replays, which switched decay on at network 30, had found 1.00 there. Hence the list above: rank 0
+  without decay, and a decayed warm member that the pilot keeps only where it is more than 20% better (it orders the two
+  warm members right at 17 of 17 twin networks).
+
 ## Why several trainings
 
 A training ends in one of two states: it resolves the fine structure of the likelihood or it stays
@@ -428,4 +558,7 @@ one member trained; the pilot's score, choice, depth, starts, settings and saved
 `tests/test_devices.py` (which ranks keep the GPUs, which GPU a process takes, TensorFlow's set-up
 without a GPU) and `tests/mpi_members_smoke.py` (the loop on three ranks and on one, `members: 1`
 against no key; the pilot on three ranks and on one, and a pilot run stopped after training and
-continued). On a GPU node: `tests/gpu_members_smoke.py`.
+continued; case 15, members with settings of their own). `tests/test_member_settings.py`: the held plateau rule
+against Keras's own callback, `schedule_epochs`, the decay of the kernels only, the settings' validation, their cycle
+and a member's schedule, the two rows of an input scale, members trained with settings of their own. On a GPU node:
+`tests/gpu_members_smoke.py`.

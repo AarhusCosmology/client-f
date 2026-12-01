@@ -949,6 +949,11 @@ def run_client(args):
                         "training from a random initialisation"
                     )
             previous_model = None
+            # training.weight_decay: the boost phase's warm-started trainings only (config/config.py).
+            rank0_decay = (cfg.training.weight_decay
+                           if warm_started and boost_start is not None and iteration > boost_start else 0.0)
+            if rank0_decay:
+                print_master(f"Weight decay {rank0_decay:g} (training.weight_decay; warm-started training of the boost phase)")
             if not warm_started and keeps_last_weights(False, boost_start is not None and iteration > boost_start,
                                                        cfg.training.random_start_weights):
                 keep_last = True
@@ -991,7 +996,15 @@ def run_client(args):
                 import os
 
                 threads = cfg.training.member_threads or int(os.environ.get("TF_NUM_INTRAOP_THREADS") or 4)
+                # training.member_settings: each member's own settings (docs/members.md, "Members
+                # with different settings"); without the key every member has the run's.
+                from training.members import (member_schedule, member_settings_for, member_weight_decay, scale_rows,
+                                              settings_label)
+
+                member_lines = []
                 for k in range(1, cfg.training.members):
+                    own = member_settings_for(cfg.training.member_settings, k)
+                    warm_member = own.get("start") == "warm" and warm_started
                     member_tasks.append(dict(
                         member=k, seed=member_seed(cfg.seed, iteration, k), threads=threads,
                         device=cfg.training.member_device, inputs=inputs, targets=targets,
@@ -1001,11 +1014,25 @@ def run_client(args):
                                    activation=cfg.model.activation),
                         loss=dict(name=cfg.training.loss, sigma_level=cfg.training.sigma_level,
                                   chi2_dof=ndim, ess_floor=cfg.training.msre_ess_floor),
-                        schedule=schedule,
-                        restore_best=not keeps_last_weights(False, True, cfg.training.random_start_weights),
+                        schedule=member_schedule(
+                            schedule, {key: value for key, value in own.items() if key != "weight_decay"},
+                            member_weight_decay(own, cfg.training.weight_decay, warm_member),
+                            None if warm_member else cfg.training.member_epochs_limit, schedule_factor),
+                        restore_best=not (warm_member or keeps_last_weights(
+                            False, True, own.get("random_start_weights", cfg.training.random_start_weights))),
+                        settings=own,
+                        scale_rows=scale_rows(own.get("input_scale"), dataset.inputs, prior_lower, prior_upper),
+                        warm_path=str(previous_model_path) if warm_member else None,
                         model_path=str(members_dir / f"model_it_{iteration}_member{k}.keras"),
                         history_path=str(run.training_history_dir / f"history_it_{iteration}_member{k}.csv"),
                         rank=ranks[k - 1] if k - 1 < len(ranks) else 0))
+                    if cfg.training.member_settings:
+                        member_lines.append(
+                            f"member {k}: {settings_label(own)}"
+                            + (" (no warm start this network: from random weights)"
+                               if own.get("start") == "warm" and not warm_member else "")
+                            + (f", at most {member_tasks[-1]['schedule']['n_epochs']} epochs"
+                               if not warm_member and cfg.training.member_epochs_limit is not None else ""))
                 if get_size() > 1:
                     from utils.mpi_utils import _get_communicator
 
@@ -1016,6 +1043,8 @@ def run_client(args):
                     + (f", {sum(1 for t in member_tasks if not t['rank'])} after this one on rank 0"
                        if any(not t["rank"] for t in member_tasks) else "")
                     + f", {threads} TensorFlow threads each, training.member_device {cfg.training.member_device}")
+                if member_lines:
+                    print_master("   training.member_settings: " + "; ".join(member_lines))
                 # Members on GPUs (rank 0 has one and member_device is not cpu) do not take a core
                 # each: only members left over for rank 0 are worth a warning then.
                 from utils import devices
@@ -1046,6 +1075,8 @@ def run_client(args):
                 lr_patience=int(round(cfg.training.lr_patience * schedule_factor)),
                 lr_min=cfg.training.lr_min,
                 lr_grace=int(round(cfg.training.lr_grace * schedule_factor)),
+                # training.weight_decay acts on the boost phase's warm-started trainings only.
+                weight_decay=rank0_decay,
                 # A warm-started network's validation loss is an in-sample one at first: the
                 # split is drawn afresh from a set it was mostly trained on, so its lowest
                 # validation loss comes before it has learnt the new points. In the boost

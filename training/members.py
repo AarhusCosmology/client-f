@@ -86,6 +86,72 @@ def member_seed(base, iteration, member):
     return int((0 if base is None else int(base)) + 104729 * member + 1299709 * (iteration + 1)) % (2 ** 31 - 1)
 
 
+def member_settings_for(settings, member):
+    """The settings of member `member` (1 .. K - 1) under training.member_settings: entry
+    (member - 1) mod its length, a dict ({} is the run's own settings, as is no list at all)."""
+    if not settings or member < 1:
+        return {}
+    return dict(settings[(member - 1) % len(settings)])
+
+
+def scale_rows(kind, all_inputs, lower, upper):
+    """Two rows whose mean and (population) variance are those of the rows a member's input
+    normalisation is adapted to (input_scale; model.network.build_model scale_inputs): every row of
+    the training set for `all`, the uniform prior box [lower, upper] for `prior` (centre -+ width /
+    sqrt(12)); None for `rows` (the rows trained on, as always). Two rows carry the moments exactly
+    and keep a member's message small."""
+    if kind in (None, "rows"):
+        return None
+    if kind == "all":
+        x = np.asarray(all_inputs, np.float64)
+        centre, spread = x.mean(axis=0), x.std(axis=0)
+    elif kind == "prior":
+        lower, upper = np.asarray(lower, np.float64), np.asarray(upper, np.float64)
+        centre, spread = (lower + upper) / 2.0, (upper - lower) / math.sqrt(12.0)
+    else:
+        raise ValueError(f"input_scale {kind!r}: rows, all or prior")
+    return np.stack([centre - spread, centre + spread]).astype(np.float32)
+
+
+def member_weight_decay(settings, run_decay, warm):
+    """The weight decay a member trains with: training.weight_decay acts on warm-started trainings only.
+    A member warm-started this network (start: warm, warm) has its own weight_decay or the run's; a start: warm
+    member trained from random weights (no warm start this network) has none; a member from random weights has
+    its own weight_decay if it gives one, else none."""
+    if settings.get("start") == "warm":
+        return float(settings.get("weight_decay", run_decay)) if warm else 0.0
+    return float(settings.get("weight_decay", 0.0))
+
+
+def member_schedule(schedule, settings, weight_decay, epochs_limit=None, schedule_factor=1.0):
+    """A member's schedule (the keyword arguments of training.train_model): the run's, with the
+    member's lr_hold, lr_patience and lr_factor (times training.augment_schedule_factor as the
+    run's own are), its weight_decay or the run's, and n_epochs at most epochs_limit times the
+    run's staircase (training.schedule_epochs) when training.member_epochs_limit is set."""
+    from training.training import schedule_epochs
+
+    out = dict(schedule)
+    if "lr_patience" in settings:
+        out["lr_patience"] = int(round(settings["lr_patience"] * schedule_factor))
+    if "lr_factor" in settings:
+        out["lr_factor"] = float(settings["lr_factor"])
+    if settings.get("lr_hold"):
+        out["lr_hold"] = int(round(settings["lr_hold"] * schedule_factor))
+    out["weight_decay"] = float(settings.get("weight_decay", weight_decay))
+    if epochs_limit is not None and schedule.get("lr_schedule") == "plateau":
+        staircase = schedule_epochs(schedule["learning_rate"], schedule["lr_factor"], schedule["lr_patience"],
+                                    schedule["lr_min"], schedule["lr_grace"])
+        out["n_epochs"] = min(int(out["n_epochs"]), int(math.ceil(epochs_limit * staircase)))
+    return out
+
+
+def settings_label(settings):
+    """A member's settings for the log: 'the run's' for {}, else key=value pairs."""
+    if not settings:
+        return "the run's settings"
+    return ", ".join(f"{k} {v}" for k, v in settings.items())
+
+
 def previous_rows(run_dir, iteration):
     """How many rows of network `iteration`'s training set network `iteration - 1` trained on,
     including its pilot's and its audit's points (added to the training set after it was
@@ -178,7 +244,8 @@ def choose(results, warm, margin):
 def train_member(task):
     """Train one member from random weights (on any rank) and save it: its result."""
     started = time.monotonic()
-    result = dict(member=task["member"], seed=task["seed"], start="random weights", rank=task.get("rank", 0))
+    result = dict(member=task["member"], seed=task["seed"], start="random weights", rank=task.get("rank", 0),
+                  settings=dict(task.get("settings") or {}))
     try:
         from utils.devices import set_up_tensorflow
 
@@ -187,7 +254,7 @@ def train_member(task):
         result["device"] = set_up_tensorflow(task.get("device", "auto"), task.get("threads"))
         import tensorflow as tf
 
-        from model.network import build_model
+        from model.network import build_model, load_model, transfer_warm_start
         from run.storage import save_model
         from training.losses import build_loss
         from training.training import save_history, train_model
@@ -198,8 +265,11 @@ def train_member(task):
         inputs, targets = task["inputs"], task["targets"]
         m, s = task["model"], task["schedule"]
         model = build_model(inputs=inputs, targets=targets, n_layers=m["n_layers"], n_neurons=m["n_neurons"],
-                            activation=m["activation"],
+                            activation=m["activation"], scale_inputs=task.get("scale_rows"),
                             **({} if task["background"] is None else {"background": task["background"]}))
+        if task.get("warm_path"):                 # member_settings start: warm, from network N - 1 as rank 0
+            transfer_warm_start(load_model(task["warm_path"]), model)
+            result["start"] = "warm (network N - 1)"
         loss = build_loss(**task["loss"], max_loglkl=float(np.max(targets)), targets=targets)
         history, metrics = train_model(model=model, inputs=inputs, targets=targets, loss=loss,
                                        restore_best=task.get("restore_best", True), **s)
@@ -322,7 +392,7 @@ def gather(cfg, run, iteration, model, history, metrics, loss, selection, tasks,
     members_dir = run.trained_models_dir / "members"
     own_model = members_dir / f"model_it_{iteration}_member0.keras"
     own_history = run.training_history_dir / f"history_it_{iteration}_member0.csv"
-    own = dict(member=0, seed=None, start="warm start" if warm else "random weights", rank=0,
+    own = dict(member=0, seed=None, start="warm start" if warm else "random weights", rank=0, settings={},
                epoch=int(metrics["epoch"]), loss=float(metrics["loss"]), val_loss=float(metrics["val_loss"]),
                epochs=len(history.history["loss"]),
                selection_loss=(float("nan") if selection is None else
@@ -533,9 +603,11 @@ def pilot_scores(predictions, truth, best, depth, ignore=None, score="rms"):
     return {k: v[score] for k, v in pilot_errors(predictions, truth, best, depth, ignore=ignore).items()}
 
 
-def choose_by_pilot(scores, warm, margin):
+def choose_by_pilot(scores, warm, margin, warm_members=()):
     """(kept, reason): the warm network (member 0) unless another member's pilot error is lower
-    by more than `margin`; without a warm one, the lowest."""
+    by more than `margin`; without a warm one, the lowest. warm_members: the other members that
+    were warm-started too (training.member_settings start: warm), named so in the reason; they are
+    judged as every member other than 0 is."""
     finite = {k: v for k, v in scores.items() if np.isfinite(v)}
     if not finite:
         raise RuntimeError("no member of this training has a pilot error")
@@ -545,10 +617,12 @@ def choose_by_pilot(scores, warm, margin):
         if not others:
             return 0, "the warm network (no other member was scored)"
         challenger = min(others, key=others.get)
+        start = "warm-started" if challenger in set(warm_members) else "random weights"
         if others[challenger] < (1.0 - margin) * finite[0]:
-            return challenger, (f"member {challenger} (random weights), pilot error {others[challenger]:.3g} against "
+            return challenger, (f"member {challenger} ({start}), pilot error {others[challenger]:.3g} against "
                                 f"the warm network's {finite[0]:.3g}: lower by more than {100 * margin:g}%")
-        return 0, (f"the warm network, pilot error {finite[0]:.3g}; the best from random weights "
+        best_other = "the best from random weights" if not set(warm_members) else f"the best other, member {challenger},"
+        return 0, (f"the warm network, pilot error {finite[0]:.3g}; {best_other} "
                    f"{others[challenger]:.3g} is not lower by more than {100 * margin:g}%")
     return best, f"member {best}, the lowest pilot error {finite[best]:.3g}"
 
@@ -608,7 +682,9 @@ def run_pilot(cfg, run, iteration, results, region_path, dataset_inputs, dataset
     score = cfg.training.member_pilot_score
     errors = pilot_errors(predictions, truth, best, depth, ignore=ignore)
     scores = {k: v[score] for k, v in errors.items()}
-    kept, reason = choose_by_pilot(scores, warm, cfg.training.member_margin)
+    kept, reason = choose_by_pilot(scores, warm, cfg.training.member_margin,
+                                   warm_members=[r["member"] for r in results
+                                                 if str(r.get("start", "")).startswith("warm (")])
     own = {k: (float(np.mean(predictions[k][(member_of == k) & known] - truth[(member_of == k) & known]))
                if np.any((member_of == k) & known) else None) for k in predictions}
     for r in results:

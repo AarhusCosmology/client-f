@@ -9,12 +9,104 @@ def save_history(history, path):
         pd.DataFrame(history).to_csv(temporary, index=False)
 
 
-def build_optimizer(learning_rate):
+# Variables that decoupled weight decay leaves alone: the Dense biases and the alsing
+# activation's own two parameters (decaying beta would make the activation linear).
+DECAY_EXCLUDED = ("bias", "beta", "gamma")
+
+
+def build_optimizer(learning_rate, weight_decay=0.0):
     """Adam. The alternatives explored during development -- Muon, and an Adam variant
     carrying a K-FAC style input preconditioner -- are not included: Muon measured 10.6x
     slower per epoch on this architecture, and the preconditioner recovered only 11-55%
-    of an effect that was itself harmful to the credible metric. See CHANGES.md."""
-    return tf.keras.optimizers.Adam(learning_rate=learning_rate)
+    of an effect that was itself harmful to the credible metric. See CHANGES.md.
+
+    weight_decay > 0 (training.weight_decay, a member's settings): Keras's AdamW, Adam's betas
+    and epsilon with a decoupled decay of the Dense kernels only (DECAY_EXCLUDED): every step takes
+    weight_decay x learning rate x w off each kernel weight w, so the decay follows the schedule.
+    0 is Adam exactly."""
+    if not weight_decay:
+        return tf.keras.optimizers.Adam(learning_rate=learning_rate)
+    optimizer = tf.keras.optimizers.AdamW(learning_rate=learning_rate, weight_decay=float(weight_decay))
+    optimizer.exclude_from_weight_decay(var_names=list(DECAY_EXCLUDED))
+    return optimizer
+
+
+# Keras's ReduceLROnPlateau's own threshold, which CLiENT's plateau schedule uses: an epoch is an
+# improvement when the validation loss falls more than this below the best so far.
+PLATEAU_MIN_DELTA = 1e-4
+
+
+class PlateauRule:
+    """ReduceLROnPlateau's rule (mode min, min_delta 1e-4, no cooldown) with a hold: after
+    `patience` epochs in a row without an improvement a lowering is due, but one that falls due
+    before the end of epoch `hold` waits until then and comes at that epoch's end if there has still
+    been no improvement for `patience` epochs. step(value) takes one epoch's validation loss and
+    says whether to lower the rate now. With hold <= patience it is Keras's rule exactly
+    (tests/test_member_settings.py)."""
+
+    def __init__(self, patience, hold=0, min_delta=PLATEAU_MIN_DELTA):
+        if int(hold) != hold or hold < 0:
+            raise ValueError(f"hold {hold}: a number of epochs, 0 or more")
+        self.patience, self.hold, self.min_delta = int(patience), int(hold), abs(float(min_delta))
+        self.best, self.wait, self.epoch = None, 0, 0
+
+    def step(self, value):
+        self.epoch += 1
+        if self.best is None or value < self.best - self.min_delta:
+            self.best, self.wait = value, 0
+            return False
+        self.wait += 1
+        if self.wait >= self.patience and self.epoch >= self.hold:
+            self.wait = 0
+            return True
+        return False
+
+
+class LowerOnPlateauAfterHold(Callback):
+    """ReduceLROnPlateau with PlateauRule deciding (a member's lr_hold, training.member_settings):
+    the initial learning rate is held for at least `hold` epochs. It writes the learning rate into
+    the epoch's logs as Keras's callback does (the history's learning_rate column).
+
+    WHY (docs/members.md, "Members with different settings"). On a loss below 1e-4 CLiENT's plateau
+    schedule is a fixed staircase that lowers the rate at epoch 76, before a training from random
+    weights has formed the front that learns a comb of narrow peaks. Held for 226 epochs with
+    lr_patience 25, the staircase still ends at epoch 401, and a training resolved a 10-peak comb at
+    its threshold in 8 of 8 seeds (the plain schedule 1 of 16) at 1.06 times the work."""
+
+    def __init__(self, factor, patience, min_lr, hold, verbose=1):
+        super().__init__()
+        self.rule = PlateauRule(patience, hold)
+        self.factor, self.min_lr, self.verbose = float(factor), float(min_lr), verbose
+
+    def on_epoch_end(self, epoch, logs=None):
+        import numpy as np
+
+        logs = logs if logs is not None else {}
+        lr = float(tf.keras.backend.get_value(self.model.optimizer.learning_rate))
+        logs["learning_rate"] = lr
+        value = logs.get("val_loss")
+        if value is None or not self.rule.step(float(value)):
+            return
+        if lr > np.float32(self.min_lr):
+            new = max(lr * self.factor, self.min_lr)
+            self.model.optimizer.learning_rate = new
+            if self.verbose:
+                print(f"\nEpoch {epoch + 1}: LowerOnPlateauAfterHold reducing learning rate to {new}.", flush=True)
+
+
+def schedule_epochs(learning_rate, lr_factor, lr_patience, lr_min, lr_grace, lr_hold=0):
+    """The epochs a plateau-schedule training runs when no epoch counts as an improvement (the
+    staircase of the boosts' smooth runs, whose losses are below 1e-4): the rate lowered every
+    lr_patience epochs, the first time at the end of epoch max(lr_hold, lr_patience + 1), until it
+    reaches lr_min, then lr_grace more. 401 for CLiENT's runs (1e-4, 0.3, 75, 1e-6, 100); the unit
+    of training.member_epochs_limit."""
+    import math
+
+    lowerings = max(0, math.ceil(math.log(lr_min / learning_rate) / math.log(lr_factor) - 1e-9))
+    if lowerings == 0:
+        return 1 + int(lr_grace)
+    first = max(int(lr_hold), int(lr_patience) + 1)
+    return first + int(lr_patience) * (lowerings - 1) + int(lr_grace)
 
 
 class StopAfterScheduleExhausted(Callback):
@@ -83,7 +175,7 @@ def keeps_last_weights(warm_started, boost_phase, random_start_weights="best"):
     return bool(boost_phase and (warm_started or random_start_weights == "last"))
 
 
-def build_callbacks(lr_schedule, lr_factor, lr_patience, lr_min, lr_grace, patience, restore_best=True):
+def build_callbacks(lr_schedule, lr_factor, lr_patience, lr_min, lr_grace, patience, restore_best=True, lr_hold=0):
     """ReduceLROnPlateau plus a schedule-gated stopper, or the plain EarlyStopping.
 
     lr_schedule 'plateau' anneals (a YAML without the key gets 'none'). On the 31D ridge at a matched epoch
@@ -100,17 +192,22 @@ def build_callbacks(lr_schedule, lr_factor, lr_patience, lr_min, lr_grace, patie
 
     restore_best=False keeps the weights at the end (for a warm-started network
     of the boost phase, whose validation loss is an in-sample one at its first epochs).
+
+    lr_hold > 0 (a member's settings, training.member_settings) holds the initial rate for at
+    least that many epochs before the plateau rule may lower it (LowerOnPlateauAfterHold in place
+    of ReduceLROnPlateau); 0, the default, is Keras's callback itself.
     """
     if lr_schedule == "none":
         return [EarlyStopping(monitor="val_loss", patience=patience,
                               restore_best_weights=restore_best, verbose=1)]
     if lr_schedule != "plateau":
         raise ValueError(f"unknown lr_schedule {lr_schedule!r}: use 'plateau' or 'none'")
-    return [
-        ReduceLROnPlateau(monitor="val_loss", factor=lr_factor,
-                          patience=lr_patience, min_lr=lr_min, verbose=1),
-        StopAfterScheduleExhausted(lr_min=lr_min, grace=lr_grace, restore=restore_best),
-    ]
+    if lr_hold:
+        lower = LowerOnPlateauAfterHold(factor=lr_factor, patience=lr_patience, min_lr=lr_min, hold=lr_hold)
+    else:
+        lower = ReduceLROnPlateau(monitor="val_loss", factor=lr_factor, patience=lr_patience, min_lr=lr_min,
+                                  verbose=1)
+    return [lower, StopAfterScheduleExhausted(lr_min=lr_min, grace=lr_grace, restore=restore_best)]
 
 
 def train_model(
@@ -130,9 +227,13 @@ def train_model(
     lr_grace=100,
     validation_data=None,
     restore_best=True,
+    lr_hold=0,
+    weight_decay=0.0,
 ):
+    if lr_hold and lr_schedule != "plateau":
+        raise ValueError(f"lr_hold needs lr_schedule plateau, not {lr_schedule!r}")
     model.compile(
-        optimizer=build_optimizer(learning_rate),
+        optimizer=build_optimizer(learning_rate, weight_decay),
         loss=loss,
         jit_compile=True,
     )
@@ -146,7 +247,7 @@ def train_model(
         validation_data=validation_data,
         verbose=2,
         callbacks=build_callbacks(lr_schedule, lr_factor, lr_patience,
-                                  lr_min, lr_grace, patience, restore_best=restore_best),
+                                  lr_min, lr_grace, patience, restore_best=restore_best, lr_hold=lr_hold),
     )
 
     # The epoch whose weights the model holds: the lowest validation loss, or the last.

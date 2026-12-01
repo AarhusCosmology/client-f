@@ -30,7 +30,13 @@ on boost points:
 13. with the audit fine-tuning the kept member: network N is that member, saved over the average,
    its record says so, and the boost is drawn from it;
 14. with the audit's posterior pilot adding points and fine-tuning nothing: network N stays the
-   saved average.
+   saved average;
+15. three ranks, members: 4 with training.member_settings (a held rate, the prior box's input scale,
+   a warm-started member with its own weight decay), member_epochs_limit and weight_decay: every
+   member is trained with its settings (the fourth on rank 0), its record and the log say so, the
+   prior-scaled member's normalisation holds the prior box's moments, the held member's rate is
+   held, no member from random weights runs past the limit, and rank 0 is decayed in its
+   warm-started trainings only (one log line each).
 
 Run by itself (it starts mpiexec): python tests/mpi_members_smoke.py
 """
@@ -142,21 +148,21 @@ client.main()
 """
 
 
-def check_pilot(run_dir, networks, log):
+def check_pilot(run_dir, networks, log, members=3):
     import pandas as pd
 
     check_tempered_once(run_dir)
     for n in networks:
         record = json.loads((run_dir / "trained_models/members" / f"members_it_{n}.json").read_text())
-        assert record["choice"] == "pilot" and record["kept"] in (0, 1, 2), record
+        assert record["choice"] == "pilot" and record["kept"] in range(members), record
         # training.member_combine: auto, the default, scores the members' average wherever the pilot runs
         assert record["combine"]["method"] == "weighted", record
         assert all(np.isfinite(m["pilot_error"]) for m in record["members"]), record
         assert all(str(m.get("device")).startswith(("CPU", "GPU")) for m in record["members"]), record
         pilot = pd.read_csv(run_dir / "trained_models/members" / f"pilot_it_{n}.csv")
-        assert len(pilot) == record["pilot_points"] == 3 * 12, (len(pilot), record)
-        assert sorted(set(pilot["member"])) == [0, 1, 2], pilot["member"].unique()
-        assert {"pred_member0", "pred_member1", "pred_member2"} <= set(pilot.columns), pilot.columns
+        assert len(pilot) == record["pilot_points"] == members * 12, (len(pilot), record)
+        assert sorted(set(pilot["member"])) == list(range(members)), pilot["member"].unique()
+        assert {f"pred_member{k}" for k in range(members)} <= set(pilot.columns), pilot.columns
         from run.layout import has_set, training_set
 
         if has_set(run_dir, n + 1):
@@ -284,6 +290,50 @@ if comm.Get_rank() == 0:
 else:
     members.serve(comm)
 """
+
+
+SETTINGS = dict(members=4, member_pilot=12, member_pilot_steps=200, member_pilot_walkers=16, lr_schedule="plateau",
+                lr_patience=2, lr_grace=2, lr_min=1.0e-4, n_epochs=40, weight_decay=0.01, member_epochs_limit=1.5,
+                member_settings=[{"lr_hold": 6, "lr_patience": 2}, {"input_scale": "prior"},
+                                 {"start": "warm", "weight_decay": 0.1}])
+
+
+def check_settings(run_dir, networks, log):
+    """15. every member trained with its own settings (training.member_settings)."""
+    import pandas as pd
+    import tensorflow as tf
+
+    from model.network import load_model
+    from training.training import schedule_epochs
+
+    check_tempered_once(run_dir)
+    limit = int(np.ceil(1.5 * schedule_epochs(1e-3, 0.3, 2, 1e-4, 2)))
+    warm = 0
+    bounds = json.loads((run_dir / "metadata.json").read_text())["parameters"]
+    lower, upper = np.array([q["lower"] for q in bounds]), np.array([q["upper"] for q in bounds])
+    for n in networks:
+        record = json.loads((run_dir / "trained_models/members" / f"members_it_{n}.json").read_text())
+        by = {m["member"]: m for m in record["members"]}
+        assert sorted(by) == [0, 1, 2, 3] and all(m.get("error") is None for m in by.values()), record
+        assert [by[k]["settings"] for k in range(4)] == [{}, *SETTINGS["member_settings"]], record
+        assert by[3]["rank"] == 0, record                     # three ranks: the fourth member trains on rank 0
+        warm += by[0]["start"] == "warm start"
+        assert by[3]["start"] == ("warm (network N - 1)" if by[0]["start"] == "warm start" else "random weights"), by[3]
+        for k in (1, 2):
+            assert by[k]["start"] == "random weights" and by[k]["epochs"] <= limit, (k, by[k], limit)
+        lr = pd.read_csv(run_dir / "training_history" / f"history_it_{n}_member1.csv")["learning_rate"].to_numpy()
+        assert np.allclose(lr[:min(6, len(lr))], 1e-3, rtol=1e-6, atol=0.0), lr[:8]   # the CSV's float, by platform
+        norm = [layer for layer in load_model(run_dir / "trained_models/members" / f"model_it_{n}_member2.keras").layers
+                if isinstance(layer, tf.keras.layers.Normalization)][0]
+        np.testing.assert_allclose(np.asarray(norm.mean).ravel(), (lower + upper) / 2, rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(norm.variance).ravel(), (upper - lower) ** 2 / 12, rtol=1e-4)
+    assert ("training.member_settings: member 1: lr_hold 6, lr_patience 2, at most "
+            f"{limit} epochs; member 2: input_scale prior, at most {limit} epochs; member 3: start warm, "
+            "weight_decay 0.1") in log, log[-3000:]
+    # training.weight_decay: rank 0's warm-started trainings of the boost phase, and only those.
+    decayed = log.count("Weight decay 0.01 (training.weight_decay; warm-started training of the boost phase)")
+    assert decayed == warm, (decayed, warm)
+    return record
 
 
 def messages(d):
@@ -425,4 +475,10 @@ with tempfile.TemporaryDirectory() as temporary:
     check_sampled(only_run(d / "auditpilot"), 2, log)
     print("14. with the audit's posterior pilot adding points and fine-tuning nothing: network 2 stays the saved "
           "average, the loop sampled its kept member")
+
+    log = run([config(d, "settings", **SETTINGS), "-i", 4, "-o", d / "settings"], ranks=3)
+    check_pilot(only_run(d / "settings"), BOOSTED, log, members=4)
+    record = check_settings(only_run(d / "settings"), BOOSTED, log)
+    print("15. three ranks, members with settings of their own: held rate, prior-box scale, a warm-started member "
+          "with weight decay 0.1; last kept", record["kept"], "-", record["reason"])
 print("mpi members smoke: OK")

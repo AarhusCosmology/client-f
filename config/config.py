@@ -386,6 +386,74 @@ class ModelConfig:
         )
 
 
+# The training settings a member of training.members may have of its own (member_settings).
+MEMBER_SETTING_KEYS = ("lr_hold", "lr_patience", "lr_factor", "input_scale", "random_start_weights",
+                       "weight_decay", "start")
+INPUT_SCALES = ("rows", "all", "prior")
+
+
+def _member_settings(raw, members, pilot, lr_schedule, warm_start):
+    """training.member_settings validated: a tuple of dicts (MEMBER_SETTING_KEYS), or None."""
+    if raw is None:
+        return None
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError("training.member_settings must be a non-empty list of mappings ({} is the run's own "
+                         "settings)")
+    if members < 2:
+        raise ValueError("training.member_settings needs training.members of at least 2")
+    if not pilot:
+        raise ValueError("training.member_settings needs training.member_pilot: members with different settings "
+                         "are chosen by true evaluations, not by a loss")
+    out = []
+    for i, entry in enumerate(raw):
+        where = f"training.member_settings[{i}]"
+        if entry is None:
+            entry = {}
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where} must be a mapping")
+        unknown = sorted(set(entry) - set(MEMBER_SETTING_KEYS))
+        if unknown:
+            raise ValueError(f"{where}: unknown keys {unknown}; allowed: {', '.join(MEMBER_SETTING_KEYS)}")
+        clean = {}
+        for key, value in entry.items():
+            if value is None or isinstance(value, bool):
+                raise ValueError(f"{where}.{key} must be set (not null or a boolean)")
+            if key in ("lr_hold", "lr_patience"):
+                if not isinstance(value, int) or value < (0 if key == "lr_hold" else 1):
+                    raise ValueError(f"{where}.{key} must be an integer of at least {0 if key == 'lr_hold' else 1}")
+                clean[key] = int(value)
+            elif key == "lr_factor":
+                if not 0.0 < float(value) < 1.0:
+                    raise ValueError(f"{where}.lr_factor must be between zero and one")
+                clean[key] = float(value)
+            elif key == "weight_decay":
+                if not float(value) >= 0.0:
+                    raise ValueError(f"{where}.weight_decay must be at least 0")
+                clean[key] = float(value)
+            elif key == "input_scale":
+                if value not in INPUT_SCALES:
+                    raise ValueError(f"{where}.input_scale must be one of {', '.join(INPUT_SCALES)}")
+                clean[key] = str(value)
+            elif key == "random_start_weights":
+                if value not in ("best", "last"):
+                    raise ValueError(f"{where}.random_start_weights must be best or last")
+                clean[key] = str(value)
+            elif key == "start":
+                if value not in ("cold", "warm"):
+                    raise ValueError(f"{where}.start must be cold or warm")
+                clean[key] = str(value)
+        if clean.get("lr_hold") and lr_schedule != "plateau":
+            raise ValueError(f"{where}.lr_hold needs lr_schedule: plateau")
+        if clean.get("start") == "warm":
+            if not warm_start:
+                raise ValueError(f"{where}.start: warm needs training.warm_start")
+            if "random_start_weights" in clean:
+                raise ValueError(f"{where}: a warm-started member keeps its last weights; random_start_weights "
+                                 "is for members from random weights")
+        out.append(clean)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class TrainingConfig:
     learning_rate: float
@@ -563,6 +631,28 @@ class TrainingConfig:
     # warm-started network 2.11): there the early epoch had not yet fitted the comb as noise
     # (docs/boost.md, "Weights kept by a training from random weights"). Opt-in until measured on runs.
     random_start_weights: str = "best"
+    # weight_decay: decoupled weight decay (AdamW, training/training.py build_optimizer) of the
+    # Dense kernels in the boost phase's warm-started trainings: rank 0's from network N - 1, and a
+    # member with start: warm; 0 is Adam. A training from random weights is not decayed (the first
+    # training after the boosts' start, where the background is fitted, and the members from random
+    # weights), nor are the ordinary loop and the audit's fine-tunes. A member's own weight_decay in
+    # member_settings is its own (a start: warm member trained from random weights has none).
+    #
+    # WHY the default 0.01 (Steen, 1 December 2026). The warm-started chain's kernels grow with
+    # every training, and decay caps that. Replays of eight analytic and network-truth runs' boosts
+    # (29 November) gave 0.61-1.01 of the undecayed chain at 0.01, whereas 0.03 and 0.1 helped some
+    # likelihoods and harmed others. On real likelihoods (1 December 2026, branches of the CLOE 44D
+    # LambdaCDM and LambdaCDM + m_nu runs and the 49-parameter Planck run, one training per network,
+    # as the runs had) the error at each boost's own points was 0.87-0.97 of the undecayed control's
+    # at equal true evaluations over 10-17 networks (0.91, 0.92-0.96 and 0.89-0.92 at the last),
+    # at the same time per iteration, with no loss growing over the run; members with settings of
+    # their own gave about the same at 1.3-1.7 times the time. The one loss measured is a
+    # 16-parameter analytic twin with sharp kinks (1.15 and growing with 0.01 from early in the
+    # boosts). Warm trainings only: decay from random weights stopped every training from finding a
+    # comb at 0.1, and the CLOE LambdaCDM branch's first boost network, decayed from random weights,
+    # had 11 times the control's error before the warm chain recovered. weight_decay: 0 gives the
+    # earlier behaviour.
+    weight_decay: float = 0.01
     # The first training that includes points added by `client.py augment`
     # (dataset/augment.py, docs/augment_training.md) runs with lr_patience, lr_grace and
     # patience multiplied by this factor. Every later iteration uses the ordinary schedule
@@ -701,6 +791,41 @@ class TrainingConfig:
     # against 0.173 at network 16, 0.149 against 0.135 at 17), so most of the gain is the average
     # itself, not the boosts drawn from it.
     member_combine_sampled: str = "kept"
+    # member_settings: the members from random weights (1 .. K - 1) trained with settings of their
+    # own, a list of mappings cycled over them (member k takes entry (k - 1) mod its length; {} is
+    # the run's own settings), so that the pilot chooses between settings as well as seeds. Keys
+    # (MEMBER_SETTING_KEYS): lr_hold (epochs the initial rate is held before the plateau rule may
+    # lower it), lr_patience, lr_factor, input_scale (rows, the default: the rows trained on; all:
+    # every row of the training set, the domain's outside included; prior: the prior box),
+    # random_start_weights (best | last), weight_decay, and start: warm, a member warm-started from
+    # network N - 1 as rank 0's (it keeps its last weights; trained from random weights where rank 0
+    # is). Rank 0, the warm member, keeps the run's settings. None (the default): every member has
+    # the run's settings, as before. Needs member_pilot: the choice between settings is by true
+    # evaluations (losses are poor proxies of the error at the posterior).
+    #
+    # WHY (docs/members.md, "Members with different settings"; 29 November 2026). Several training
+    # settings change the error at the posterior by factors of 2-6, and which is best depends on the
+    # likelihood. CLiENT's pilot, simulated on 380 replayed networks of 14 network-truth data sets
+    # at exact posterior draws, kept the best member of a set in nearly every set (rank correlation
+    # with the true error 0.87-1.00). With the members [{}, {lr_hold: 226, lr_patience: 25},
+    # {lr_hold: 226, lr_patience: 25, input_scale: prior}, {input_scale: all}] beside the warm one,
+    # the network was 0.99-1.00 of today's on a 31D ridge, a 16D twin and a 22D axion truth, 0.88
+    # on a 44D Euclid truth, 0.81 on a 10-peak comb at its threshold, and 0.05 on a 20-peak comb at
+    # 108 000 boost points (resolved, where the run's own members resolved it only at 147 000),
+    # with the slowest member at 1.03-1.18 times a default training. In branch runs of seven of those
+    # runs (30 November 2026, 6 members, pilot 100) the list resolved a 15-peak comb six networks and
+    # a 20-peak comb more than ten networks before the run's own settings, left the networks of
+    # smooth likelihoods within 0.95-1.08 of today's, and changed the time per iteration by -5% to
+    # +8%. Opt-in until runs of real likelihoods confirm it.
+    member_settings: tuple | None = None
+    # member_epochs_limit: a member from random weights stops at this multiple of the run's
+    # staircase (training.schedule_epochs: 401 epochs for 1e-4, 0.3, 75, 1e-6, 100), whatever its
+    # settings, so that one setting cannot make the iteration wait for it. None: no limit. A
+    # member's own schedule can run longer than the run's where its loss stays above the plateau
+    # rule's threshold (without the training domain, a 16D twin's member ran 948 epochs); members
+    # that resolve a comb run 1.7-2.6 times a default training, so a limit below about 2 can stop
+    # them.
+    member_epochs_limit: float | None = None
 
     @property
     def member_combine_method(self):
@@ -764,7 +889,25 @@ class TrainingConfig:
                              "members' pilot errors)")
         if not factor >= 1.0:
             raise ValueError("training.augment_schedule_factor must be at least 1 (1: the ordinary schedule)")
+        weight_decay = float(d.get("weight_decay", 0.01))
+        if not weight_decay >= 0.0:
+            raise ValueError("training.weight_decay must be at least 0 (0: Adam, no decay)")
+        settings = _member_settings(d.get("member_settings"), members, pilot, str(d.get("lr_schedule", "none")),
+                                    bool(d.get("warm_start", True)))
+        epochs_limit = d.get("member_epochs_limit")
+        if epochs_limit is not None:
+            epochs_limit = float(epochs_limit)
+            if not epochs_limit >= 1.0:
+                raise ValueError("training.member_epochs_limit must be at least 1 (a multiple of the run's schedule)")
+            if members < 2:
+                raise ValueError("training.member_epochs_limit needs training.members of at least 2")
+            if str(d.get("lr_schedule", "none")) != "plateau":
+                raise ValueError("training.member_epochs_limit needs lr_schedule: plateau (its unit is the "
+                                 "plateau schedule's staircase)")
         return cls(
+            weight_decay=weight_decay,
+            member_settings=settings,
+            member_epochs_limit=epochs_limit,
             augment_schedule_factor=factor,
             members=members,
             selection_share=share,

@@ -57,7 +57,21 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   44-parameter likelihood, where the warm member stayed ahead, it was never used. By default (`training.member_combine_sampled: kept`) the average is saved but the loop samples the kept
   member, which avoids the 1.9 times longer iterations that sampling the average cost and kept most of the gain; with
   `acquisition.audit` the audit works on that member, and a network it fine-tunes is the member, not the average; an audit
-  that only adds points (its posterior pilot) leaves the average.
+  that only adds points (its posterior pilot) leaves the average. `training.member_settings` (opt-in) gives the
+  members from random weights settings of their own, cycled over them (a held learning rate, an input scale, the
+  weights kept, weight decay, or a warm start), for the pilot to choose between; `training.member_epochs_limit` caps a
+  member's epochs and `training.weight_decay` decays the Dense kernels of the boost phase's trainings. Replayed at exact
+  posterior draws, four such members found a 20-peak comb at 108 000 boost points that the run's own members found
+  only at 147 000, and lowered the error by 12% on a 44-parameter network truth, at 1.03-1.18 times a default
+  training for the slowest member. In branch runs of seven analytic and network-truth runs they resolved a 15-peak
+  comb six networks and a 20-peak comb more than ten networks earlier, at the same time per iteration; a run-wide
+  weight decay helped five of them and made one worse, so the recommended list has a decayed second warm member for
+  the pilot instead ([guide](docs/members.md), "Members with different settings"). On real likelihoods the list
+  found no structure earlier and gave at most about 10% at 1.3-1.7 times the time per iteration, so it stays opt-in.
+  `training.weight_decay` is 0.01 by default (1 December 2026) and decays the boost phase's warm-started trainings
+  only: one training per network with it had 0.87-0.97 of the undecayed error at equal true evaluations and time on
+  the CLOE 44-parameter LambdaCDM and LambdaCDM + m_nu runs and the 49-parameter Planck run, worth 15-20% of the boost
+  evaluations; `weight_decay: 0` restores the earlier behaviour.
 - **Which points.** `density_filter` selects posterior candidates by the density-deficit rule ([guide](docs/posterior_density_boost.md)).
 - **The audit in boost iterations.** `audit.chain` looks where the tempered chain's cooled walkers climb to, and `audit.posterior`
   evaluates cooled walkers and fine-tunes when the network is too high there.
