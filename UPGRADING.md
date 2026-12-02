@@ -11,6 +11,7 @@ manifests when reproducing an older run. [CHANGES.md](CHANGES.md) says what is n
 | `training.warm_start` | `true` | `warm_start: false` |
 | `training.member_pilot_score` (runs with `member_pilot`) | `corrected`: each member's constant offset is left out of its score (19 November 2026) | `rms` |
 | `training.weight_decay` | `0.01`: decoupled weight decay of the boost phase's warm-started trainings (1 December 2026); a run continued with this version decays from its next warm-started training | `0` |
+| `derived.outlier_threshold` | `1000`: derived values further than 1000 interquartile ranges from the parameter's median are left out of the derived emulator's training, with a warning (1 December 2026); an emulator with none left out is unchanged | `null` (values beyond single precision are left out all the same) |
 
 These have no setting: the raw predictions are kept when the scalers change, a warm-started training of the boost phase keeps its last weights, the
 selector commits ten candidates per pass (about 90% of the points differ and their distribution does not), an injection fits only the points

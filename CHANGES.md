@@ -85,7 +85,8 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
 - **Domain splitting.** `client.py combine` joins runs on adjacent boxes into one emulator ([guide](docs/combine.md)).
 - **Export.** `client.py export` writes a network as a TensorFlow SavedModel that loads without CLiENT ([guide](docs/export.md)).
 - **Derived parameters.** Recorded with all true evaluations; emulated, added to chains and profiled through `client.py derived`
-  and `derived-view` ([guide](docs/derived_parameters.md)).
+  and `derived-view` ([guide](docs/derived_parameters.md)). Finite values that mean nothing (σ8 = 2.8e50 where a model is
+  unstable) are left out of the emulator's training with a warning, `derived.outlier_threshold`; they stopped a run before.
 - **The evidence.** `client.py evidence`, with the BEST nested sampler, in the run's own prior convention ([guide](docs/evidence.md)).
 - **Modes.** `client.py modes` for any saved network.
 - **Another prior for a logarithm.** `--linear-prior NAME ...` in `hpc/analysis/report.py` and `true_check.py`: the posterior

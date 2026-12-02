@@ -115,6 +115,71 @@ def masked_mse(y_true, y_pred):
     return tf.reduce_sum(tf.square(diff), axis=-1) / tf.maximum(count, 1.0)
 
 
+FLOAT32_MAX = float(np.finfo(np.float32).max)
+
+
+def _bulk_width(values):
+    """Width of the bulk of `values`: the interquartile range, or, where more than half
+    the values are one number (a sentinel, a constant), the first wider range that is not
+    zero, and last the size of the median. Zero means no width to measure against."""
+    for lower, upper in ((25, 75), (5, 95), (1, 99)):
+        low, high = np.percentile(values, [lower, upper])
+        if high > low:
+            return float(high - low)
+    return float(abs(np.median(values)))
+
+
+def mask_outliers(derived, names, threshold):
+    """Set absurd derived values to NaN; returns (derived, counts, notes).
+
+    A likelihood can return finite values that mean nothing: a Boltzmann code run to the
+    end where the perturbations diverge gave sigma8 up to 2.8e50 in an interacting dark
+    sector, and a sentinel such as z_dec = 1e14 does the same. Left in, a few such values
+    set the mean and the standard deviation of the standardisation, so the sane values
+    all standardise to one number; one in the validation points alone makes the validation
+    loss a huge constant, the best epoch is then the first, and the emulator is untrained
+    for every derived parameter; and beyond single precision the model cannot be built.
+
+    Masked are, per parameter, the values further than `threshold` bulk widths from the
+    median (the bulk width is the interquartile range of all the finite values), and,
+    whatever the threshold (also None, which turns the first rule off), those that do not
+    fit in single precision. Only the value is masked, so the point still trains the other
+    parameters (masked_mse). `counts` is the number masked per parameter and `notes` one
+    line for each parameter that lost any.
+
+    An infinite value becomes NaN as well, uncounted: it was a missing value to the loss
+    already, but it made the column's mean infinite, and the column then went without its
+    standardisation (four times the error on a synthetic set, three seeds).
+    """
+    derived = np.array(derived, dtype=np.float64)
+    derived[~np.isfinite(derived)] = np.nan
+    counts = np.zeros(derived.shape[1], dtype=int)
+    notes = []
+    for j, name in enumerate(names):
+        column = derived[:, j]
+        finite = np.isfinite(column)
+        if not finite.any():
+            continue
+        bad = finite & (np.abs(column) > FLOAT32_MAX)
+        reason = "do not fit in single precision"
+        if threshold is not None:
+            median = float(np.median(column[finite]))
+            width = _bulk_width(column[finite])
+            if 0 < width < np.inf:
+                far = finite & (np.abs(column - median) > threshold * width)
+                if far.any():
+                    reason = (f"lie further than {threshold:g} bulk widths ({width:.3g}) "
+                              f"from the median {median:.4g}")
+                bad |= far
+        if bad.any():
+            worst = column[bad][np.argmax(np.abs(column[bad]))]
+            notes.append(f"{name}: {int(bad.sum())} of {int(finite.sum())} values {reason}, "
+                         f"the most extreme {worst:.3g}")
+            counts[j] = int(bad.sum())
+            column[bad] = np.nan
+    return derived, counts, notes
+
+
 def resolve_input_indices(setting, param_names, auto_inputs):
     """Column indices, in parameter order, for DerivedConfig.inputs."""
     if setting == "auto":
@@ -167,17 +232,25 @@ def evaluate_derived_model(model, inputs, derived, loglkl, names, core_fraction=
     return pd.DataFrame(rows)
 
 
-def train_derived_model(inputs, derived, loglkl, input_indices, names, cfg, rng=None):
+def train_derived_model(inputs, derived, loglkl, input_indices, names, cfg, rng=None, log=None):
     """Fit the emulator; returns (model, history, metrics, report).
 
-    Rows with no finite derived value carry no information and are dropped. The
-    validation points are held out of the scaling statistics as well as the fit, and
-    the report is computed on them.
+    Absurd values are masked first (mask_outliers, cfg.outlier_threshold), in the training
+    and the validation points alike, and `log` is told of each parameter that lost any;
+    with none masked the fit is what it was without the check. Rows with no finite derived
+    value carry no information and are dropped. The validation points are held out of the
+    scaling statistics as well as the fit, and the report is computed on them.
     """
     rng = np.random.default_rng() if rng is None else rng
     inputs = np.asarray(inputs, dtype=np.float32)
-    derived = np.asarray(derived, dtype=np.float64)
     loglkl = np.asarray(loglkl, dtype=np.float64).ravel()
+    derived, n_outliers, notes = mask_outliers(derived, names, cfg.outlier_threshold)
+    if notes and log is not None:
+        log("WARNING: derived values left out of the emulator's training as outliers:\n"
+            + "\n".join(f"   {note}" for note in notes)
+            + "\n   The emulator does not learn these values. If the likelihood returns them where the "
+              "model is unstable, cut that part of the prior away; derived.outlier_threshold sets the "
+              "limit (null: only values beyond single precision are left out).")
 
     keep = np.isfinite(derived).any(axis=1)
     inputs, derived, loglkl = inputs[keep], derived[keep], loglkl[keep]
@@ -214,8 +287,10 @@ def train_derived_model(inputs, derived, loglkl, input_indices, names, cfg, rng=
     )
     metrics["n_train"] = len(train)
     metrics["n_validation"] = len(val)
+    metrics["n_outliers"] = int(n_outliers.sum())
 
     report = evaluate_derived_model(model, inputs[val], derived[val], loglkl[val], names)
+    report["n_outliers"] = n_outliers          # over all points, not the held-out ones only
     return model, history, metrics, report
 
 
@@ -250,7 +325,7 @@ def train_and_save(inputs, derived, loglkl, param_names, metadata, cfg,
         f"({', '.join(param_names[i] for i in input_indices)})"
     )
     model, history, metrics, report = train_derived_model(
-        inputs, derived, loglkl, input_indices, metadata.names, cfg, rng=rng
+        inputs, derived, loglkl, input_indices, metadata.names, cfg, rng=rng, log=log
     )
 
     derived_data_dir = Path(derived_data_dir)

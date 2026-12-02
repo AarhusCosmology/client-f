@@ -14,7 +14,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config.config import Config, DerivedConfig
 from derived.emulator import (
+    build_derived_model,
     load_derived_model,
+    mask_outliers,
     masked_mse,
     model_path,
     predict_derived,
@@ -57,6 +59,15 @@ class DerivedConfigTests(unittest.TestCase):
         for inputs in (3, [], [1, 2]):               # a number gave a bare TypeError
             with self.subTest(inputs=inputs), self.assertRaisesRegex(ValueError, "derived.inputs must be"):
                 DerivedConfig.from_dict({"inputs": inputs})
+
+    def test_outlier_threshold(self):
+        self.assertEqual(DerivedConfig().outlier_threshold, 1000.0)
+        self.assertEqual(DerivedConfig.from_dict({}).outlier_threshold, 1000.0)
+        self.assertEqual(DerivedConfig.from_dict({"outlier_threshold": 50}).outlier_threshold, 50.0)
+        self.assertIsNone(DerivedConfig.from_dict({"outlier_threshold": None}).outlier_threshold)
+        for value in (0, -3.0, False, "many"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "outlier_threshold must be"):
+                DerivedConfig.from_dict({"outlier_threshold": value})
 
     def test_input_selection(self):
         self.assertEqual(resolve_input_indices("auto", NAMES, ("c", "a")), [0, 2])
@@ -113,6 +124,91 @@ class EmulatorFitTests(unittest.TestCase):
             loaded = load_derived_model(path)
             np.testing.assert_array_equal(predict_derived(loaded, probe),
                                           predict_derived(model, probe))
+
+
+class OutlierTests(unittest.TestCase):
+    """Finite values that mean nothing (a diverging sigma8, a sentinel) must not reach the fit."""
+
+    def test_mask_takes_the_absurd_values_only(self):
+        rng = np.random.default_rng(3)
+        sane = 1.1 + 0.3 * rng.standard_normal(400)
+        derived = np.column_stack([sane, sane, sane, np.full(400, -2.4), np.zeros(400)])
+        derived[:4, 0] = [1e6, -1e30, 3e50, np.nan]
+        derived[0, 1] = np.median(sane) + 100 * 0.4          # far, as a prior corner is after boosts: kept
+        derived[:3, 2] = [np.inf, np.nan, 3e50]
+        derived[7, 3] = 1e30                                 # a constant column is measured by its size
+        derived[7, 4] = 5.0                                  # all zeros has no width: nothing to measure by
+        before = derived.copy()
+        masked, counts, notes = mask_outliers(derived, list("abcde"), 1000.0)
+        np.testing.assert_array_equal(derived, before)       # the caller's array is not touched
+        self.assertEqual(counts.tolist(), [3, 0, 1, 1, 0])
+        self.assertTrue(np.isnan(masked[:4, 0]).all() and np.isnan(masked[7, 3]) and np.isnan(masked[2, 2]))
+        np.testing.assert_array_equal(masked[4:, 0], before[4:, 0])
+        np.testing.assert_array_equal(masked[:, 1], before[:, 1])
+        self.assertTrue(np.isnan(masked[0, 2]))              # infinite: a missing value, not counted
+        self.assertEqual(masked[7, 4], 5.0)
+        self.assertEqual(len(notes), 3)
+        self.assertRegex(notes[0], r"^a: 3 of 399 values lie further than 1000 bulk widths .* the most extreme 3e\+50$")
+        self.assertRegex(notes[1], r"^c: 1 of 398 values lie further than")
+
+        # More than half the values one sentinel: the width is that of the rest, which stay.
+        column = np.where(np.arange(400) < 260, -1.0, 10 ** rng.uniform(2, 4, 400))[:, None]
+        column[-1] = 1e14
+        masked, counts, _ = mask_outliers(column, ["z_dec"], 1000.0)
+        self.assertEqual(counts.tolist(), [1])
+        self.assertTrue(np.isnan(masked[-1, 0]))
+
+        # No threshold: only what single precision cannot hold goes.
+        masked, counts, notes = mask_outliers(before, list("abcde"), None)
+        self.assertEqual(counts.tolist(), [1, 0, 1, 0, 0])
+        self.assertEqual(masked[1, 0], -1e30)
+        self.assertRegex(notes[0], r"^a: 1 of 399 values do not fit in single precision, the most extreme 3e\+50$")
+
+    def test_unmasked_values_break_the_scale_or_the_build(self):
+        """What the mask prevents, kept as a record of why it is there."""
+        rng = np.random.default_rng(0)
+        x = rng.uniform(size=(100, 3)).astype(np.float32)
+        derived = 1.1 + 0.3 * rng.standard_normal((100, 1))
+        derived[0, 0] = 1e30
+        _, _, mean, std = build_derived_model(x, derived, [0, 1, 2], 1, 4, "relu")
+        self.assertLess(np.ptp((derived[1:, 0] - mean[0]) / std[0]), 1e-6)
+        derived[0, 0] = 3e50
+        with self.assertRaises(ValueError):
+            build_derived_model(x, derived, [0, 1, 2], 1, 4, "relu")
+        masked, _, _ = mask_outliers(derived, ["sigma8"], 1000.0)
+        _, _, mean, std = build_derived_model(x, masked, [0, 1, 2], 1, 4, "relu")
+        self.assertAlmostEqual(std[0], np.std(derived[1:, 0]))
+
+    def test_fit_with_absurd_values_in_training_and_validation(self):
+        tf.keras.utils.set_random_seed(11)
+        rng = np.random.default_rng(11)
+        x = rng.uniform(-1.0, 1.0, (800, 5)).astype(np.float32)
+        d = truth(x.astype(np.float64))
+        d[:, 1] *= 1e9                                       # of order one, as sigma8
+        clean = d.copy()
+        rows = rng.choice(800, 40, replace=False)            # 5%: 4 expected among the 80 validation points
+        d[rows, 1] = np.resize([1e4, 1e6, 1e30, 3e50], 40)
+        loglkl = -0.5 * (x.astype(np.float64) ** 2).sum(axis=1)
+        messages = []
+
+        model, history, metrics, report = train_derived_model(
+            x, d, loglkl, [0, 1, 2], ["H0ish", "sigma8ish"], small_config(),
+            rng=np.random.default_rng(1), log=messages.append,
+        )
+        self.assertEqual(metrics["n_outliers"], 40)
+        self.assertEqual(report["n_outliers"].tolist(), [0, 40])
+        self.assertEqual(metrics["n_train"] + metrics["n_validation"], 800)   # the points stay, for H0ish
+        self.assertEqual(len(messages), 1)
+        self.assertIn("sigma8ish: 40 of 800 values", messages[0])
+        self.assertIn("derived.outlier_threshold", messages[0])
+        self.assertGreater(metrics["epoch"], 20)             # not the first epoch restored
+        self.assertTrue(np.isfinite(metrics["val_loss"]) and metrics["val_loss"] < 0.01)
+        self.assertLess(report["n"].tolist()[1], report["n"].tolist()[0])     # held out, and not scored
+        self.assertTrue((report["rms_over_spread"] < 0.05).all(), report)
+        self.assertTrue((report["core_rms_over_spread"] < 0.1).all(), report)
+        # Accurate on every point's true value, the masked ones included.
+        error = predict_derived(model, x) - clean
+        self.assertTrue((np.sqrt((error**2).mean(axis=0)) < 0.05 * clean.std(axis=0)).all())
 
 
 class ChainTests(unittest.TestCase):

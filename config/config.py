@@ -1013,6 +1013,20 @@ class DerivedConfig:
     there, and the lowest worst-case error over the whole box (11% of sigma). A fourth
     layer did not help (2.6%). It costs 81 s to train on those 8298 points, and about an
     eighth of the log-likelihood network's cost per evaluation.
+
+    outlier_threshold: derived values further than this many bulk widths (the interquartile
+    range of the parameter's finite values) from its median are left out of the training,
+    with a warning (derived/emulator.py mask_outliers); null turns it off, and values
+    beyond single precision are left out either way. A guard against finite values that
+    mean nothing: an interacting dark sector run without its stability cut returned sigma8
+    up to 2.8e50 at 4% of the first design, the model could not be built and the run
+    stopped. On a synthetic set, one value of 1e6 among the 80 validation points made the
+    first epoch the best, and the error of both derived parameters was 0.9 of their spread
+    (0.01 without it). 1000 from the recorded derived values of 95 real runs (1830 columns, first and
+    last training set): the boosts narrow the bulk to the posterior while the first design
+    spans the prior, and the furthest real value was 127 widths out (100 theta_s on
+    Planck+DESI). Only z_dec of two SIDR+DRMD runs was beyond 1000, with sentinels of 1e14
+    at 4e10 widths. With nothing masked the fit is unchanged.
     """
     inputs: str | tuple[str, ...] = "auto"
     n_layers: int = 3
@@ -1028,6 +1042,7 @@ class DerivedConfig:
     lr_patience: int = 50
     lr_min: float = 1e-6
     lr_grace: int = 100
+    outlier_threshold: float | None = 1000.0
 
     @classmethod
     def from_dict(cls, d):
@@ -1038,7 +1053,13 @@ class DerivedConfig:
         if not isinstance(inputs, str) and not (isinstance(inputs, (list, tuple)) and inputs
                                                 and all(isinstance(name, str) for name in inputs)):
             raise ValueError("derived.inputs must be auto, all or a list of parameter names")
+        threshold = d.get("outlier_threshold", 1000.0)
+        if threshold is not None:
+            if not float(threshold) > 0:
+                raise ValueError("derived.outlier_threshold must be a positive number, or null for no check")
+            threshold = float(threshold)
         return cls(
+            outlier_threshold=threshold,
             inputs=str(inputs) if isinstance(inputs, str) else tuple(map(str, inputs)),
             n_layers=int(d.get("n_layers", 3)),
             n_neurons=int(d.get("n_neurons", 256)),

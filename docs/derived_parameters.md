@@ -175,7 +175,7 @@ derived_data/
   derived_added_it_<N>.csv    the same for the rows iteration N added (storage.training_sets: increments)
   derived_model_it_<N>.keras  the emulator trained on iteration N's data
   derived_history_it_<N>.csv  its training history
-  derived_report_it_<N>.csv   its held-out accuracy
+  derived_report_it_<N>.csv   its held-out accuracy, and the values left out as outliers
 posterior_chains/
   surrogate_it_<N>.txt        GetDist chain: weight, -log posterior, parameters, derived
   surrogate_it_<N>.paramnames derived parameters marked with a trailing *
@@ -209,6 +209,26 @@ The model takes the full parameter vector and selects its inputs internally, wit
 normalisation built in, exactly as the log-likelihood network does. It can therefore be
 called on the same positions inside the sampler's TF graph.
 
+**Absurd values.** A likelihood can return finite derived values that mean nothing. A
+Boltzmann code run to the end where the perturbations diverge returned σ8 up to 2.8e50 in
+an interacting dark sector, and a sentinel such as z_dec = 1e14 has the same effect. A few
+such values set the scale of the standardisation, so the emulator learns nothing about the
+sane ones, and one among the validation points leaves it untrained for every derived
+parameter. They are therefore left out before the fit, with a warning that names the
+parameter, the number of values and the most extreme one:
+
+- the values further than `outlier_threshold` bulk widths from the parameter's median,
+  the bulk width being the interquartile range of its finite values;
+- the values that do not fit in single precision, whatever the threshold.
+
+Only the value is left out, so the point still trains the other derived parameters, and
+the emulator's prediction there is an extrapolation. The default of 1000 is a guard and
+not a selection: in the recorded derived values of 95 real runs the furthest real value
+was 127 bulk widths out (100θ_s of a prior corner, late in a run whose bulk the boosts had
+narrowed to the posterior). The values between the bulk and the threshold still enter the
+scale, so a parameter that diverges over part of the prior is emulated poorly even with
+the check. The cure there is a prior that cuts the unstable part away, as the warning says.
+
 Train it in either of two ways:
 
 - **During the run:** add a `derived:` section to the run YAML. It is retrained every
@@ -233,6 +253,7 @@ derived:
   batch_size: 256
   validation_split: 0.1
   lr_schedule: plateau  # annealing is safe here: see config/config.py DerivedConfig
+  outlier_threshold: 1000   # bulk widths from the median; null: only values beyond single precision
 ```
 
 ## Posterior chain with derived columns
