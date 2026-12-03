@@ -15,7 +15,7 @@ The [launcher and tools in `hpc/`](_generated/library/hpc/README.md) add what re
 
 ## Refused evaluations
 
-By default, a refused point remains nonfinite. Optional `CLIENT_REFUSED_VALUE` can substitute a fixed finite training label; `design` derives that value once after the initial design. The policy is written to the run and applies to training only: a profile uses the true objective, and a refused point there stays nonfinite.
+By default, a refused point remains nonfinite and is left out of training until the network is drawn to where the likelihood refuses: from the first acquisition or boost batch with more than 5% of its points refused, a refused point gets a finite training label, the median of the design's finite values. `CLIENT_REFUSED_VALUE` sets another share (`auto:T`; `auto:1` never switches), or the label from the start: `design` derives it once after the initial design, a number fixes it. The policy is written to the run and applies to training only: a profile uses the true objective, and a refused point there stays nonfinite.
 
 ## GPUs
 

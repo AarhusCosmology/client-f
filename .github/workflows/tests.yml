@@ -62,4 +62,7 @@ jobs:
       - run: python tests/mpi_train_domain_smoke.py
         env:
           CLIENT_TEST_MPI_ARGS: --oversubscribe
+      - run: python tests/mpi_refused_auto_smoke.py
+        env:
+          CLIENT_TEST_MPI_ARGS: --oversubscribe
       - run: python -m unittest discover -s tests -p 'test_*.py'

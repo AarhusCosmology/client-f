@@ -362,6 +362,21 @@ class BranchRun(unittest.TestCase):
             self.assertNotIn("CLIENT_REFUSED_VALUE=", said)
             self.assertIn("if it had one", said)
 
+    def test_an_automatic_value_goes_with_the_batch_that_switched_it_on(self):
+        # CLIENT_REFUSED_VALUE=auto (hpc/refused.py): the value pending after the design, switched on
+        # by the acquisition of network 2, whose points are in the training set of 3.
+        pending = dict(setting="auto:0.2", threshold=0.2, value=-16.9)
+        for at, holds in ((2, False), (3, True)):
+            with tempfile.TemporaryDirectory() as d:
+                run = saved_run(Path(d))
+                (run / "refused_value_pending.json").write_text(json.dumps(pending))
+                (run / "refused_value.json").write_text(json.dumps(dict(pending, switched=dict(stage="acquisition/it2"))))
+                new, said = branch(run, "--at", str(at))
+                self.assertTrue((new / "refused_value_pending.json").exists())
+                self.assertEqual((new / "refused_value.json").exists(), holds)      # without the batch, it waits again
+                self.assertIn("CLIENT_REFUSED_VALUE=auto:0.2 sbatch submit_client.sh", said)
+                self.assertTrue((run / "refused_value.json").exists())              # the source is not touched
+
 
 class TrainFrom(unittest.TestCase):
     """--train-from N: a branch inside the boosts, which trains network N and the later ones itself."""

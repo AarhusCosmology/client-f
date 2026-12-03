@@ -31,18 +31,80 @@ def setting(text):
 
 class SettingTests(unittest.TestCase):
     def test_settings(self):
-        self.assertIsNone(setting(None))
-        self.assertIsNone(setting("  "))
+        self.assertEqual(setting(None), ("auto", 0.05))      # unset: the switch, at a share of 5%
+        self.assertEqual(setting("  "), ("auto", 0.05))
+        self.assertEqual(setting("auto"), ("auto", 0.05))
+        self.assertEqual(setting("auto:0.05"), ("auto", 0.05))
+        self.assertEqual(setting("auto:0"), ("auto", 0.0))   # the first refused point of a batch switches
+        self.assertEqual(setting("auto:1"), ("auto", 1.0))   # never: refused points are always dropped
         self.assertEqual(setting("-250000"), -250000.0)
         self.assertEqual(setting("design"), ("design", 0.5))
         self.assertEqual(setting("design:0.25"), ("design", 0.25))
-        for bad in ("design:0", "design:1.5", "inf", "nan", "median"):
+        for bad in ("design:0", "design:1.5", "auto:1.5", "auto:-0.1", "auto:nan", "inf", "nan", "median"):
             with self.assertRaises(ValueError):
                 setting(bad)
-        with mock.patch.dict(os.environ, {"CLIENT_REFUSED_VALUE": "design"}):
-            self.assertIsNone(refused.refused_value())  # not a number until a design has set it
+        for unset in (None, "design", "auto:0.2"):
+            with mock.patch.dict(os.environ, {} if unset is None else {"CLIENT_REFUSED_VALUE": unset}, clear=unset is None):
+                self.assertIsNone(refused.refused_value())  # not a number until a design or a switch has set it
         with mock.patch.dict(os.environ, {"CLIENT_REFUSED_VALUE": "-3e4"}):
             self.assertEqual(refused.refused_value(), -30000.0)
+
+    def test_setting_text(self):
+        # what a record keeps, and reads back as the same setting, to the last digit
+        for text, written in ((None, "auto:0.05"), ("auto:0.25", "auto:0.25"), ("design", "design:0.5"),
+                              ("-3e4", "-30000.0"), ("auto:0.123456789", "auto:0.123456789"),
+                              ("-30000.123456789", "-30000.123456789")):
+            self.assertEqual(refused.setting_text(setting(text)), written)
+            self.assertEqual(setting(written), setting(text))
+
+    def test_the_step_of_a_batch(self):
+        # Rank 0's step for one batch (launch.py): (what happened, record); `values` changed in place.
+        auto, pending = ("auto", 0.05), dict(setting="auto:0.05", threshold=0.05, value=-16.9)
+        design = np.array([[-5.0, 1.0], [-np.inf, np.nan], [-30.0, 2.0], [-np.inf, np.nan]])   # with a derived column
+        values = design.copy()
+        what, record = refused.automatic_step(auto, None, None, True, "initial/design", values)
+        self.assertEqual((what, record["value"], record["design_refused"]),
+                         ("pending", refused.design_value([-5.0, -30.0])[0], 2))
+        np.testing.assert_array_equal(values, design)                    # the design's refused points stay -inf
+        batch = np.array([[-1.0, 0.5], [-np.inf, np.nan], [-2.0, 0.4]])
+        what, record = refused.automatic_step(auto, None, pending, False, "acquisition/it0", batch)
+        self.assertEqual((what, record["switched"]["refused"]), ("switch", 1))
+        np.testing.assert_array_equal(batch[:, 0], [-1.0, -16.9, -2.0])  # the value, in the first column only
+        self.assertTrue(np.isnan(batch[1, 1]))
+        flat = np.array([-1.0, -np.inf])                                 # a likelihood without derived values
+        self.assertEqual(refused.automatic_step(auto, None, pending, False, "boost/it3", flat)[0], "switch")
+        np.testing.assert_array_equal(flat, [-1.0, -16.9])
+        # nothing to do: another setting, a value already set, an empty batch, a stage that does not decide,
+        # a new run's batch before its design, no pending value
+        for arguments in ((-30000.0, -30000.0, None, False, "acquisition/it0"),
+                          (("design", 0.5), -214.0, None, False, "acquisition/it0"),
+                          (("design", 0.5), None, None, True, "initial/design"),
+                          (auto, -16.9, pending, False, "acquisition/it1"),
+                          (auto, None, pending, False, "acquisition/it0/injection"),
+                          (auto, None, None, True, "audit/it0"),
+                          (auto, None, None, False, "acquisition/it0")):
+            batch = np.array([-1.0, -np.inf])
+            self.assertEqual(refused.automatic_step(*arguments, batch), (None, None), arguments)
+            np.testing.assert_array_equal(batch, [-1.0, -np.inf])
+        for empty in (np.empty(0), np.empty((0, 3))):                    # the selector can choose no point
+            self.assertEqual(refused.automatic_step(auto, None, pending, False, "acquisition/it0", empty), (None, None))
+            self.assertEqual(refused.automatic_step(auto, None, None, True, "initial/design", empty), ("pending", None))
+
+    def test_a_switch_holds_while_its_batch_is_in_the_run(self):
+        # The batch that switched the value on is in the training set of the next network. A recovery
+        # (an acquisition not committed) or a rewind sets that set aside, and the run waits again.
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            (run / "training_data").mkdir()
+            switched = dict(value=-16.9, switched=dict(stage="acquisition/it2"))
+            self.assertFalse(refused.switch_held(switched, run))
+            for name in ("data_it_3.csv", "added_it_3.csv"):           # whole, or as the rows it added
+                (run / "training_data" / name).write_text("x,loglkl\n")
+                self.assertTrue(refused.switch_held(switched, run))
+                (run / "training_data" / name).unlink()
+            (run / "training_data" / "added_it_5.csv").write_text("x,loglkl\n")
+            self.assertTrue(refused.switch_held(dict(switched, switched=dict(stage="boost/it4")), run))
+            self.assertTrue(refused.switch_held(dict(value=-214.0, setting="design"), run))   # set from the start
 
     def test_value_from_a_design(self):
         # The quantile of the finite values, rounded down to three significant digits: the two
@@ -58,6 +120,57 @@ class SettingTests(unittest.TestCase):
         self.assertEqual((value, raw), (-30800.0, -30700.0))
         with self.assertRaises(ValueError):
             refused.design_value([-np.inf, np.nan])
+
+    def test_pending_record_from_a_design(self):
+        # CLIENT_REFUSED_VALUE=auto: the value is read off the design as with `design` (its median),
+        # but kept back; the design's own refused points stay -inf.
+        design = [-30648.07, -20000.0, -113462.2, -np.inf, -np.inf, np.nan]
+        record = refused.pending_record(design, ("auto", 0.01))
+        self.assertEqual(record, dict(setting="auto:0.01", threshold=0.01, value=-30700.0, quantile=0.5,
+                                      quantile_value=-30648.07, design_points=6, design_refused=3,
+                                      design_best=-20000.0, design_worst=-113462.2))
+        self.assertIsNone(refused.pending_record([-np.inf, np.nan], ("auto", 0.01)))   # nothing to read it off
+
+    def test_a_batch_the_network_chose_switches_above_the_threshold(self):
+        pending = dict(setting="auto:0.01", threshold=0.01, value=-30700.0)
+        batch = np.r_[np.full(98, -10.0), -np.inf, -np.inf]           # 2% refused
+        record = refused.switch(batch, "acquisition/it0", pending)
+        self.assertEqual(record, dict(pending, switched=dict(stage="acquisition/it0", points=100, refused=2, share=0.02)))
+        self.assertEqual(refused.switch(batch, "boost/it12", pending)["switched"]["stage"], "boost/it12")
+        self.assertEqual(refused.switch(np.r_[np.full(99, -10.0), np.nan], "acquisition/it3",
+                                        dict(pending, threshold=0.0))["switched"]["refused"], 1)   # a NaN is refused too
+        # not above the threshold: 1 of 100 is 1%, which is not more than 1%
+        self.assertIsNone(refused.switch(np.r_[np.full(99, -10.0), -np.inf], "acquisition/it0", pending))
+        self.assertIsNone(refused.switch(np.full(100, -10.0), "acquisition/it0", dict(pending, threshold=0.0)))
+        self.assertIsNone(refused.switch(np.full(100, -np.inf), "acquisition/it0", dict(pending, threshold=1.0)))
+        self.assertIsNone(refused.switch(np.array([]), "acquisition/it0", pending))
+        # Only the points the network chose: the design spans the box, an injection's Gaussian and the
+        # audit's climbs reach refused regions in runs that are fine (80-100% of the calendar's injections).
+        for stage in ("initial/design", "initial/design/injection", "acquisition/it0/injection", "audit/it2",
+                      "members/it4", "", None):
+            self.assertIsNone(refused.switch(batch, stage, pending))
+        self.assertIsNone(refused.switch(batch, "acquisition/it0", None))   # nothing pending: no switch
+
+    def test_a_continued_run_keeps_what_it_was_started_with(self):
+        auto, pending = ("auto", 0.01), dict(setting="auto:0.01", threshold=0.01, value=-30700.0)
+        switched = dict(pending, switched=dict(stage="acquisition/it0"))
+        # switched, or a run with a value of any setting: the run's value, for the automatic and the design settings
+        self.assertEqual(refused.continued(auto, switched, pending), (-30700.0, None))
+        self.assertEqual(refused.continued(("design", 0.5), dict(value=-214.0, setting="design:0.5"), None), (-214.0, None))
+        self.assertEqual(refused.continued(auto, dict(value=-214.0, setting="design:0.5"), None), (-214.0, None))
+        self.assertEqual(refused.continued(-214.0, dict(value=-214.0), None), (-214.0, None))
+        with self.assertRaises(RuntimeError):
+            refused.continued(-650.0, dict(value=-214.0), None)
+        # automatic, not switched yet: it goes on waiting, with the same threshold only
+        self.assertEqual(refused.continued(auto, None, pending), (None, pending))
+        for other in (("auto", 0.05), ("design", 0.5), -30700.0):
+            with self.assertRaisesRegex(RuntimeError, "auto:0.01"):
+                refused.continued(other, None, pending)
+        # neither file: a run started before them, its refused points dropped; a number is taken as given
+        self.assertEqual(refused.continued(auto, None, None), (None, None))
+        self.assertEqual(refused.continued(-650.0, None, None), (None, None))
+        with self.assertRaises(RuntimeError):
+            refused.continued(("design", 0.5), None, None)
 
     def test_record(self):
         with tempfile.TemporaryDirectory() as d:
@@ -117,7 +230,16 @@ class WrapperTests(unittest.TestCase):
             value, derived = truth.loglkl_and_derived(ERROR)
         self.assertTrue(np.isneginf(value) and np.isnan(derived).all() and derived.shape == (1,))
         self.assertEqual(sum(truth.refused_kinds.values()), 2)
-        self.assertEqual((truth.refused_setting, truth.refused_value), (None, None))
+        self.assertEqual((truth.refused_setting, truth.refused_value), (("auto", 0.05), None))
+
+    def test_auto_waits_for_a_switch(self):
+        # As `design`: -inf until rank 0 writes the value, then every rank takes it at its next refused point.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "refused_value.json"
+            truth = self.wrapped(None, value_file=path)
+            self.assertEqual(self.values(truth), [0.0, -np.inf, -np.inf])
+            refused.write_record(path, dict(value=-214.0, setting="auto:0.01"))
+            self.assertEqual(self.values(truth), [0.0, -214.0, -214.0])
 
     def test_a_nan_is_a_refused_point(self):
         # unset: -inf (left out of training, weight zero in a boost or a true check), counted once

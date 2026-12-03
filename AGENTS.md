@@ -736,24 +736,36 @@ started from its state ran out of budget.
 The launcher of real runs; `hpc/README.md` has the use. Points the likelihood cannot evaluate ("refused") and
 `CLIENT_REFUSED_VALUE` are described in `refused.py`. Keep these:
 
-* Opt-in. Unset, a refused point is -inf and CLiENT drops it, as without the launcher. The one thing the launcher always does is
+* Automatic by default (`auto:0.05`; `auto:1` never switches). A refused point is -inf and CLiENT drops it, as without the
+  launcher, until a batch of the network's own points (stage `acquisition/itN` or `boost/itN` in CLiENT's call journal, which the
+  launcher reads from the likelihood's `_client_calls`) has more than the threshold refused. The design, injections, the audit and
+  members' calls never decide: the design's share says how wide the box is, and injections reach refused regions in runs that are
+  fine (the numbers are in `refused.py`; `tests/mpi_refused_auto_smoke.py`). The one thing the launcher always does is
   turn a Cobaya logged error at a point into -inf, and a log-posterior of NaN (a theory code's output not finite) as well.
   Passed on as NaN, CLiENT counts it as a point without a value and every corrected mode weight of its boost or true check is
   withheld; this rule is for the launcher only, and the core's own NaN rule (above) stays as it is.
-* The value belongs to the run: it is in the training set of every network. It is written to `RUN/refused_value.json`, and a
-  continued run given another value, or none, is stopped.
+* The value belongs to the run: with a number or `design` it is in the training set of every network, with `auto` of every
+  network after the batch that switched it on. It is written to `RUN/refused_value.json` (with `auto` it waits in
+  `RUN/refused_value_pending.json` until then), and a continued run given another setting is stopped. A branch made at a
+  network before the switching batch leaves `refused_value.json` out and waits again (`analysis/branch_run.py`), and so does a
+  continued run whose recovery or rewind set aside the training set that holds that batch: the launcher, after CLiENT's
+  recovery and rewind, moves the record to `RUN/interrupted/` (`refused.switch_held`). The batch logic is
+  `refused.automatic_step`, tested without MPI; the launcher only calls it.
 * The value is applied in the likelihood object of every rank, not in the launcher's batch hook: the audit's evaluations do
   not pass through `client.broadcast_and_evaluate`. The launcher wraps their transport as well
   (`utils.mpi_utils.broadcast_and_evaluate_checked`), for the same rounding and the journal, with `kind` "audit" in its lines.
 * With `design` the value does not exist until the design has been evaluated. Rank 0 sets it from the first evaluation of a new
   run, gives it to that batch's refused points before CLiENT sees the result, and writes `logs/refused_value_<job>.json`, which the
-  other ranks read at their next refused point. Keep that order.
+  other ranks read at their next refused point. Keep that order. With `auto` the batch that switches the value on takes the
+  design's place in it.
 * The journal, the report and the true check count refused points as the values equal to the refused value, which they read
   from `RUN/refused_value.json` whatever the job's environment says. A refused point is never a finite true value: finite error
   moments exclude it, corrected moments give it zero weight against all surrogate draws, and the evidence correction keeps it in the
   denominator. Unresolved failures withhold corrections (`tests/test_hpc_true_check.py`, `tests/test_hpc_evidence.py`).
   `design_value` rounds so that no real value equals it; a value chosen by hand must not be one the likelihood can return.
-* This lives outside `client.py` on purpose.
+* This lives outside `client.py` on purpose. A refused value is an assumption about one kind of objective, a Cobaya likelihood
+  whose theory code cannot be evaluated in parts of the box, not about emulation. The core keeps one rule for every target
+  (-inf is zero density and is not trained on), and profiles keep the true objective.
 * The build of classy and camb a job evaluates with is decided by one rule, `boltzmann_build.location_problem`, used by `launch.py`
   and `true_profiles/cluster_backend.py`. Without `CLASSPP_GUARD_DIR` or `CLASSPP_BUILD_DIR` it is the environment's build; with
   the first, classy must be the patched build in that folder's `lib/`, with the second the unpatched build of another commit in its
@@ -883,7 +895,8 @@ targets and does not need CLASS++ or Planck likelihood data.
 
 `python tests/release_smoke.py` runs the whole workflow through the command line, in about three minutes, and
 `python tests/run_mpi_smokes.py` the MPI paths. After changing a thing that compares evaluated coordinates with chosen ones, or
-the launcher, run `tests/mpi_train_domain_smoke.py` as well, which goes through `hpc/launch.py`.
+the launcher, run `tests/mpi_train_domain_smoke.py` as well, which goes through `hpc/launch.py`, and after changing how
+the launcher treats refused points, `tests/mpi_refused_auto_smoke.py`.
 
 ## Known limits
 

@@ -38,9 +38,9 @@ is the network's error as before, and the weights w turn the samples into those 
 prior. The chains and results are then in RUN_DIR/analysis/linear_prior_<p>[+<q>...] (report.analysis_folder),
 never in analysis/true_check.json, whose entries the evidence summary corrects evidences with.
 
-A point the likelihood refuses (refused.py) has no D. It comes back as -inf, or, with
-CLIENT_REFUSED_VALUE in the job's environment (the job script reads the run's job.env), as the
-refused value, which is a convention of the training set and not a likelihood: a difference of
+A point the likelihood refuses (refused.py) has no D. It comes back as -inf, or, when the job's
+CLIENT_REFUSED_VALUE gives one (the job script reads the run's job.env: a number, or design or
+auto with the run's refused_value.json), as the refused value, which is a convention of the training set and not a likelihood: a difference of
 tens of thousands if it were taken as one. Refusals are excluded only from finite error
 moments. They have zero importance weight, while the baseline mean and width use ALL
 surrogate draws. NaN/+inf evaluations have unknown weights: corrected moments and ESS
@@ -49,8 +49,8 @@ error moments use points - not_finite draws. The
 refused value is the run's own (RUN_DIR/refused_value.json; the environment's when the run has
 no such file), whatever this job's environment says, so that a run gives the same numbers
 either way. true_check_it_N.npz holds every point, with the refused ones marked in `refused`.
-One thing still follows the environment: with CLIENT_REFUSED_VALUE in it the likelihood object
-gives the refused value to a NaN as well (refused.py), which is then counted as refused.
+One thing still follows the environment: when CLIENT_REFUSED_VALUE gives a value the likelihood
+object gives it to a NaN as well (refused.py), which is then counted as refused.
 That opt-in policy loses the distinction between numerical failure and zero density; the
 true check cannot reconstruct it. Use the backend journal to investigate such points.
 

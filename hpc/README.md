@@ -46,7 +46,7 @@ A run's `runs/<RUN>/job.env` is sourced by the job script and can set these:
 
 | variable | unset | meaning |
 |---|---|---|
-| `CLIENT_REFUSED_VALUE` | refused points are -inf and are dropped | a number, or `design[:Q]`, the quantile Q (0.5 unless given) of the design's finite values: refused points get this value and are trained on. The value belongs to the run (`refused_value.json`), and a continued run must be given the same one. It is never a finite true value: the true check and the evidence correction count refused points by it |
+| `CLIENT_REFUSED_VALUE` | `auto:0.05` | `auto[:T]`: refused points are -inf and are dropped until a batch of the network's own points (an acquisition's or a boost's) has more than the share T of them refused; from then on they get the median of the design's finite values and are trained on (`auto:1`: never). `design[:Q]`: the quantile Q (0.5 unless given) of the design's finite values, from the start. A number: that value, from the start. The value belongs to the run (`refused_value.json`; with `auto`, `refused_value_pending.json` until a batch switches it on), and a continued run must be given the same setting. It is never a finite true value: the true check and the evidence correction count refused points by it |
 | `CLIENT_LOAD_GROUP` | all at once | ranks build their likelihood this many at a time, for likelihoods that need far more memory while reading their data (HiLLiPoP) |
 | `CLIENT_ENV` | not checked | the conda environment whose Boltzmann code the job must evaluate with |
 | `CLASSPP_GUARD_DIR` | not used | classy must come from this folder's `lib/`: the patched build (see below) |

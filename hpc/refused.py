@@ -18,8 +18,8 @@ one on when a theory code returns spectra that are not finite: CLASS++ did at 0.
 points of the SIDR + DRMD runs (delta_Neff < 0.05 with f_idm 0.1-0.8), points the same commit
 computes normally on another machine. Passed on as NaN, CLiENT counts such a
 point as one without a value, and a boost or a true check that meets one withholds every corrected
-mode weight; as a refused point it has weight zero there, and is left out of training when the
-setting below is unset.
+mode weight; as a refused point it has weight zero there, and is left out of training until the
+setting below gives it a value.
 
 CLIENT_REFUSED_VALUE (a number, in a run's job.env) goes one step further: every refused
 point, whether it came back as -inf or as a logged error, gets that finite value instead and
@@ -29,7 +29,7 @@ puts its highest maxima there: the tempered chain follows, 92% of the first batc
 6842481 was refused, and the loop made no progress. The value should lie below every value
 the likelihood really takes in the box, so that a refused region is the worst there is; it is
 an assumption about the run's objective (refused means hopeless), recorded with the run.
-Unset: refused points stay -inf and are dropped.
+Until a value is set, refused points stay -inf and are dropped.
 
 How low the value should be depends on the box, so a number chosen for one box is wrong for
 the next: -250 000 was the median of one design and eight times the median of the same run in
@@ -40,6 +40,27 @@ CLIENT_REFUSED_VALUE=design:Q takes the quantile Q of them (0 < Q < 1; smaller i
 launcher sets it once, after the design, writes it to the run (refused_value.json) and a
 continued run reads it there; until it is set a refused point is -inf, and the launcher gives
 the design's refused points the value before CLiENT sees them (launch.py).
+
+CLIENT_REFUSED_VALUE=auto:T, the default (unset is auto:0.05), lets the run decide. How much of
+the design is refused says how much of the box the likelihood refuses, not whether that matters:
+in the 21 runs of the H0 advent calendar it was 3.5% to 81%, 17.6% for LambdaCDM (SPT lensing
+gives NaN near sigma8 = 1), as much in the runs that went well as in those that stalled. What
+matters is whether the network puts its maxima where the likelihood refuses, and the batches of
+the network's own points say that: the first acquisition was 0% refused in the 16 runs that went
+well, and none of their acquisition or boost batches more than 0.4%; 81 to 100% in the four that
+stalled (two for five and three iterations before they found their way, one until it was stopped,
+one at its first). So the launcher reads the value off the design as
+`design` does (its median), keeps it back (PENDING_FILE) and leaves refused points out; the first
+acquisition or boost batch with more than the share T of its points refused switches the value
+on for the rest of the run, that batch's refused points included, and the run keeps it
+(refused_value.json, with the batch that did it). The design's own refused points stay out:
+CLiENT has dropped them by then, and only its core could put them back. The design, injections
+(80-100% refused in some of the calendar's runs that went well), the audit and the members'
+calls do not decide. The default T = 0.05 lies in the middle, on a logarithmic scale, between
+the largest share of the runs that went well (0.4%) and the smallest first batch of those that
+stalled (81%), a factor of 12 from the one and 16 from the other. auto:1 never switches: refused
+points are always dropped, as unset was before 3 December 2026. auto:0 switches at the first
+refused point of such a batch.
 """
 import json
 import math
@@ -50,12 +71,28 @@ from pathlib import Path
 import numpy as np
 
 
+# CLIENT_REFUSED_VALUE=auto (and unset): the share of a batch above which the value is switched on.
+AUTO_SHARE = 0.05
+# The batches that decide it: the points the network chose, an acquisition's or a boost's (CLiENT's
+# call journal names its stages so: run/objective_calls.py, client.py).
+SWITCH_STAGES = re.compile(r"(acquisition|boost)/it\d+")
+# In the run, beside refused_value.json: an automatic run's value while it is not yet in force.
+PENDING_FILE = "refused_value_pending.json"
+
+
 def refused_setting():
-    """CLIENT_REFUSED_VALUE: None (unset: refused points stay -inf), a finite number, or
-    ("design", Q): the quantile Q of the design's finite values."""
+    """CLIENT_REFUSED_VALUE: a finite number, ("design", Q): the quantile Q of the design's finite
+    values, or ("auto", T): that value with Q = 0.5, switched on by the first batch of the network's
+    points with more than the share T refused. Unset is ("auto", AUTO_SHARE)."""
     text = (os.environ.get("CLIENT_REFUSED_VALUE") or "").strip()
     if not text:
-        return None
+        return ("auto", AUTO_SHARE)
+    if text.lower().startswith("auto"):
+        _, colon, share = text.partition(":")
+        share = float(share) if colon else AUTO_SHARE
+        if not 0 <= share <= 1:
+            raise ValueError(f"CLIENT_REFUSED_VALUE=auto:T needs 0 <= T <= 1, not {text!r}")
+        return ("auto", share)
     if text.lower().startswith("design"):
         _, colon, quantile = text.partition(":")
         quantile = float(quantile) if colon else 0.5
@@ -64,12 +101,18 @@ def refused_setting():
         return ("design", quantile)
     value = float(text)
     if not np.isfinite(value):
-        raise ValueError(f"CLIENT_REFUSED_VALUE must be a finite number or design[:Q], not {text!r}")
+        raise ValueError(f"CLIENT_REFUSED_VALUE must be a finite number, design[:Q] or auto[:T], not {text!r}")
     return value
 
 
+def setting_text(setting):
+    """A setting as CLIENT_REFUSED_VALUE would give it, for the records: it reads back as itself,
+    to the last digit (a continued run is compared with it exactly)."""
+    return f"{setting[0]}:{setting[1]!r}" if isinstance(setting, tuple) else repr(setting)
+
+
 def refused_value():
-    """The fixed finite value of a refused point, or None (unset, or still to be read off a design)."""
+    """The fixed finite value of a refused point, or None (still to be read off a design, or switched on)."""
     setting = refused_setting()
     return setting if isinstance(setting, float) else None
 
@@ -90,6 +133,95 @@ def design_value(values, quantile=0.5):
     while np.any(finite == value):
         value -= unit
     return float(value), raw
+
+
+def pending_record(values, setting):
+    """An automatic run's record after its design (PENDING_FILE): the value its refused points get
+    once a batch switches it on, read off the design's finite values as `design` reads it, and the
+    design's numbers. None when the design has no finite value to read it off."""
+    values = np.asarray(values, float)
+    refused = ~np.isfinite(values)
+    if refused.all():
+        return None
+    value, raw = design_value(values)
+    return dict(setting=setting_text(setting), threshold=float(setting[1]), value=value, quantile=0.5,
+                quantile_value=raw, design_points=int(len(values)), design_refused=int(refused.sum()),
+                design_best=float(values[~refused].max()), design_worst=float(values[~refused].min()))
+
+
+def switch(values, stage, pending):
+    """The record of refused_value.json when this batch switches an automatic run's value on, or None.
+    It does when the batch is of the network's own points (an acquisition's or a boost's, SWITCH_STAGES)
+    and more than the pending record's threshold of them came back without a finite value."""
+    if pending is None or not SWITCH_STAGES.fullmatch(stage or ""):
+        return None
+    values = np.asarray(values, float)
+    if not len(values):
+        return None
+    count = int(np.count_nonzero(~np.isfinite(values)))
+    share = count / len(values)
+    if share <= pending["threshold"]:
+        return None
+    return dict(pending, switched=dict(stage=stage, points=int(len(values)), refused=count, share=share))
+
+
+def automatic_step(setting, value, pending, new_run, stage, values):
+    """Rank 0's step for one batch under CLIENT_REFUSED_VALUE=auto (launch.py), before CLiENT sees
+    it: ("pending", record) after a new run's design (record None when it has no finite value),
+    ("switch", record) when the batch switches the value on, its refused points then carrying it in
+    `values` (changed in place; the first column when there are derived ones), or (None, None).
+    new_run: the run has not had its design yet. Any other setting, or a value already set, does
+    nothing; nor does an empty batch (the selector can choose no point)."""
+    if not (isinstance(setting, tuple) and setting[0] == "auto") or value is not None:
+        return None, None
+    targets = values.reshape(len(values), -1)[:, 0] if values.size else np.empty(0)
+    if new_run:
+        return ("pending", pending_record(targets, setting)) if stage == "initial/design" else (None, None)
+    record = switch(targets, stage, pending)
+    if record is None:
+        return None, None
+    targets[~np.isfinite(targets)] = record["value"]
+    return "switch", record
+
+
+def switched_iteration(record):
+    """The network whose batch switched an automatic run's value on (its refused_value.json), or
+    None (a value set from the start). The batch is in the training set of the network after it."""
+    match = re.fullmatch(r"(acquisition|boost)/it(\d+)", ((record or {}).get("switched") or {}).get("stage") or "")
+    return int(match.group(2)) if match else None
+
+
+def switch_held(record, run_dir):
+    """Whether the run still holds the batch that switched its value on: the training set of the
+    next network, whole or as the rows it added (run/layout.py). A recovery (an acquisition not
+    committed) or a rewind sets that set aside, and the run is to wait again. A value set from the
+    start always holds."""
+    iteration = switched_iteration(record)
+    if iteration is None:
+        return True
+    folder = Path(run_dir) / "training_data"
+    return any((folder / f"{name}_it_{iteration + 1}.csv").exists() for name in ("data", "added"))
+
+
+def continued(setting, record, pending):
+    """(value, pending record) a continued run goes on with, from the setting it is given and its two
+    records (refused_value.json, PENDING_FILE; None when absent). value None: none to set now. A run
+    keeps what it was started with: another setting stops it (RuntimeError)."""
+    if record is not None:
+        if isinstance(setting, tuple) or np.isclose(setting, record["value"], rtol=1e-9, atol=0):
+            return float(record["value"]), None
+        raise RuntimeError(f"the run was started with the refused value {record['value']:g}; "
+                           f"CLIENT_REFUSED_VALUE is {setting_text(setting)}")
+    if pending is not None:
+        if isinstance(setting, tuple) and setting[0] == "auto" and setting[1] == pending["threshold"]:
+            return None, pending
+        raise RuntimeError(f"the run was started with CLIENT_REFUSED_VALUE={pending['setting']} and no batch has switched "
+                           f"its value on: continue it with that setting (unset is auto:{AUTO_SHARE:g}), "
+                           f"not {setting_text(setting)}")
+    if isinstance(setting, tuple) and setting[0] == "design":
+        raise RuntimeError("CLIENT_REFUSED_VALUE=design, but the run has no refused_value.json to continue with: "
+                           "give the number the run was started with")
+    return None, None             # started before these records: as it was, at a number given now
 
 
 def read_record(path):

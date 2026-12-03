@@ -24,10 +24,11 @@ What it adds to client.py:
 
 likelihood.loglkl is wrapped in one respect only: a logged error of Cobaya at a point (which
 stop_at_error: false does not cover) gives -inf instead of stopping the run (refused.py).
-Otherwise every true evaluation goes through CLiENT's own code. With CLIENT_REFUSED_VALUE set
-a refused point gets a finite value and is trained on: a number, or `design` to take it from
-the design's own values (refused.py). The value is written to the run (refused_value.json),
-and a continued run must be given the same one.
+Otherwise every true evaluation goes through CLiENT's own code. CLIENT_REFUSED_VALUE decides
+whether a refused point gets a finite value and is trained on (refused.py): unset or `auto[:T]`,
+from the first batch of the network's own points with more than T of them refused, a value read
+off the design; `design` from the start; a number from the start. The value is written to the
+run (refused_value.json), and a continued run must be given the same setting.
 Rank 0 writes logs/backend_<tag>.json: module, version and file of the Boltzmann code, the
 commits of CLiENT and CLASS++ (boltzmann_build.commits: CLASS++'s only when the job's settings
 name it), the parameters, the effective bounds, the likelihoods and the derived parameters. It also appends
@@ -95,7 +96,8 @@ if problem:
 import client  # noqa: E402
 from domain import apply_domain, read_domain  # noqa: E402
 from loading import build_in_turn  # noqa: E402
-from refused import design_value, read_record, refuse_logged_errors, write_record  # noqa: E402
+from refused import (PENDING_FILE, automatic_step, continued, design_value, read_record,  # noqa: E402
+                     refuse_logged_errors, setting_text, switch_held, write_record)
 from boltzmann_build import commits, location_problem  # noqa: E402
 from run.run import Run  # noqa: E402
 from utils import mpi_utils  # noqa: E402
@@ -119,20 +121,30 @@ def from_args(cls, args):
 
 
 def continued_refused_value(truth):
-    """A continued run keeps the refused value it was started with (its refused_value.json).
-    Runs started before that file existed have none and are taken at the given number."""
-    record = read_record(TARGET / "refused_value.json") if TARGET.is_dir() else None
-    setting = truth.refused_setting
-    if record is None:
-        if TARGET.is_dir() and isinstance(setting, tuple):
-            raise RuntimeError(f"CLIENT_REFUSED_VALUE=design, but {TARGET} has no refused_value.json to continue with: "
-                               "give the number the run was started with")
-        return
-    if isinstance(setting, tuple):
-        truth.set_refused_value(record["value"])
-    elif setting is None or not np.isclose(setting, record["value"], rtol=1e-9, atol=0):
-        raise RuntimeError(f"{TARGET} was started with the refused value {record['value']:g}; "
-                           f"CLIENT_REFUSED_VALUE is {os.environ.get('CLIENT_REFUSED_VALUE') or 'unset'}")
+    """A continued run keeps the refused value it was started with (its refused_value.json), and an
+    automatic one that has not switched it on goes on waiting (refused_value_pending.json).
+    Runs started before these files existed have neither and are taken at the given number.
+    CLiENT's recovery and rewind have run before this (rank 0, client.main): when they set aside
+    the training set that holds the batch that switched the value on, the run waits again, as a
+    branch made before that batch does. Rank 0 moves the record to RUN/interrupted/."""
+    if not TARGET.is_dir():
+        return                                                 # a new run
+    record = read_record(TARGET / "refused_value.json")
+    if record is not None and not switch_held(record, TARGET):
+        if rank == 0:
+            aside = TARGET / "interrupted" / f"refused_value-{time.strftime('%Y%m%d_%H%M%S')}.json"
+            aside.parent.mkdir(exist_ok=True)
+            (TARGET / "refused_value.json").replace(aside)
+            print(f"[launch] the batch that switched the refused value on ({record['switched']['stage']}) is no longer "
+                  f"in the run (a recovery or a rewind set it aside): its record is moved to {aside.relative_to(TARGET)}, "
+                  "and refused points are left out until a batch switches the value on again", flush=True)
+        record = None
+    try:
+        value, state["pending"] = continued(truth.refused_setting, record, read_record(TARGET / PENDING_FILE))
+    except RuntimeError as error:
+        raise RuntimeError(f"{TARGET}: {error}") from None
+    if value is not None:
+        truth.set_refused_value(value)
 
 
 def boltzmann(truth):
@@ -172,16 +184,27 @@ def build(*args, **kwargs):
             likelihoods=list(truth.cobaya_model.likelihood), parameter_names=truth.param_names,
             effective_bounds=truth.prior_bounds, derived_names=list(truth.derived_names),
             schedule=os.environ.get("CLIENT_MPI_SCHEDULE", "(default)"),
-            refused_value=truth.refused_value, refused_setting=os.environ.get("CLIENT_REFUSED_VALUE") or None), indent=2))
+            refused_value=truth.refused_value, refused_setting=setting_text(truth.refused_setting)), indent=2))
         print(f"[launch] domain {DOMAIN_FILE}: {truth.ndim} parameters; Boltzmann code: "
               + ", ".join(f"{n} {v}" for n, _, v in codes), flush=True)
+        setting = truth.refused_setting
         if truth.refused_value is not None:
             print(f"[launch] a point the likelihood refuses gets the value {truth.refused_value:g} and is trained on "
-                  "(CLIENT_REFUSED_VALUE)", flush=True)
-        elif truth.refused_setting is not None:
+                  f"(CLIENT_REFUSED_VALUE={setting_text(setting)})", flush=True)
+        elif setting[0] == "design":
             VALUE_FILE.unlink(missing_ok=True)
-            print(f"[launch] a point the likelihood refuses gets a value taken from the design (the {truth.refused_setting[1]:g} "
+            print(f"[launch] a point the likelihood refuses gets a value taken from the design (the {setting[1]:g} "
                   "quantile of its finite values) and is trained on (CLIENT_REFUSED_VALUE=design)", flush=True)
+        elif "pending" in state and state["pending"] is None:
+            print(f"[launch] {TARGET} has no {PENDING_FILE}, as runs started before CLIENT_REFUSED_VALUE=auto: "
+                  "a point the likelihood refuses stays -inf and is left out of training", flush=True)
+        else:
+            VALUE_FILE.unlink(missing_ok=True)
+            print(f"[launch] a point the likelihood refuses is left out of training until a batch of the network's own "
+                  f"points has more than {setting[1]:g} of them refused; from then on it gets a value taken from the "
+                  "design (the median of its finite values) and is trained on "
+                  f"(CLIENT_REFUSED_VALUE={setting_text(setting)}"
+                  + (f", {state['pending']['value']:g} in {PENDING_FILE})" if state.get("pending") else ")"), flush=True)
     return truth
 
 
@@ -201,6 +224,7 @@ def evaluate(samples, evaluator):
     result = original_evaluate(samples, evaluator)
     if rank == 0:
         result = refused_value_from_design(result)
+        result = refused_value_switch(result)
         journal(started, result)
     return result
 
@@ -224,7 +248,7 @@ def refused_value_from_design(result):
     next refused point. Either way the value is written to the run once, for a continuation."""
     truth = state["truth"]
     record = None
-    if isinstance(truth.refused_setting, tuple) and truth.refused_value is None:
+    if isinstance(truth.refused_setting, tuple) and truth.refused_setting[0] == "design" and truth.refused_value is None:
         values = np.array(result[1], dtype=float)                 # a copy, in the shape CLiENT expects
         targets = values.reshape(len(values), -1)[:, 0]           # as split_evaluations reads them
         value, raw = design_value(targets, truth.refused_setting[1])
@@ -246,6 +270,46 @@ def refused_value_from_design(result):
         write_record(run_dir / "refused_value.json", record)
     state["recorded"] = True
     return result
+
+
+def refused_value_switch(result):
+    """CLIENT_REFUSED_VALUE=auto, the default (refused.py), on rank 0 before CLiENT sees the result. A
+    new run's design leaves the value pending (refused_value_pending.json, read off the design as
+    `design` reads it) and its own refused points -inf. The first acquisition or boost batch with
+    more than the threshold refused switches it on: that batch's refused points get it here, the
+    other ranks read it from VALUE_FILE at their next refused point, as with `design`, and the run
+    keeps it (refused_value.json)."""
+    truth = state["truth"]
+    stage = getattr(getattr(truth, "_client_calls", None), "stage", None)
+    values = np.array(result[1], dtype=float)                 # a copy, in the shape CLiENT expects
+    what, record = automatic_step(truth.refused_setting, truth.refused_value, state.get("pending"),
+                                  "pending" not in state, stage, values)
+    run_dir = state.get("run_dir")
+    if what is None:
+        return result
+    if what == "pending":                                     # a new run's design
+        state["pending"] = record
+        if record is None:
+            print("[launch] the design has no finite value to read a refused value off: a point the likelihood refuses "
+                  "stays -inf and is left out of training", flush=True)
+            return result
+        record["job"] = TAG
+        if run_dir is not None and run_dir.is_dir():
+            write_record(run_dir / PENDING_FILE, record)
+        print(f"[launch] refused value read off the design and kept back: {record['value']:g} (the median of its "
+              f"{record['design_points'] - record['design_refused']} finite values is {record['quantile_value']:.6g}); "
+              f"{record['design_refused']} refused design points are left out", flush=True)
+        return result
+    record["switched"]["job"] = TAG                           # a switch: `values` carry the value
+    truth.set_refused_value(record["value"])
+    write_record(VALUE_FILE, record)
+    if run_dir is not None and run_dir.is_dir():
+        write_record(run_dir / "refused_value.json", record)
+    done = record["switched"]
+    print(f"[launch] {done['refused']} of the {done['points']} points of {done['stage']} refused ({done['share']:.1%}, more "
+          f"than {record['threshold']:g}): from now on a refused point gets {record['value']:g} and is trained on, "
+          "these included (CLIENT_REFUSED_VALUE=auto)", flush=True)
+    return (result[0], values)
 
 
 def memory_regions():
@@ -270,7 +334,8 @@ def journal(started, result, kind=None):
         refused = int(np.count_nonzero(finite == floor)) if floor is not None else 0
         finite = finite[finite != floor] if floor is not None else finite
         state["batch"] = state.get("batch", 0) + 1
-        line = dict(batch=state["batch"], kind=kind, started=started, seconds=time.time() - started, points=int(len(values)),
+        line = dict(batch=state["batch"], kind=kind,
+                    stage=getattr(getattr(state["truth"], "_client_calls", None), "stage", None), started=started, seconds=time.time() - started, points=int(len(values)),
                     not_finite=not_finite, refused=refused, refused_value=floor, ranks=comm.size,
                     memory_regions=memory_regions(),
                     best=float(finite.max()) if len(finite) else None,       # best, median, worst: of the values the likelihood gave

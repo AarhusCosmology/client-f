@@ -52,6 +52,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the CLiENT checkout, for run.layout
+from hpc.refused import switched_iteration  # noqa: E402
 
 # The iteration in a file's name. Not followed by a digit, whatever else follows: with a dot
 # required, evidence_it_25_nlive2000.json and phases/history/training_it_25-<stamp>.json had
@@ -257,6 +258,11 @@ def main():
 
     def later(relative):
         """Whether a file belongs to an iteration after the branch point."""
+        if relative.parts == ("refused_value.json",):
+            # An automatic run's value (hpc/refused.py) goes with the batch that switched it on, which is
+            # in the training set of the next network: a branch without that set waits again (its pending file).
+            switched = switched_iteration(json.loads((source / relative).read_text()))
+            return switched is not None and switched >= at
         if relative.parts[0] == "augmentation" and TRAINED.fullmatch(relative.name):
             # By what it records, not by its name: with the marker of a training the branch
             # does not hold, the branch's first training on those points would run the
@@ -344,8 +350,9 @@ def main():
               f"(the source: {source_start})")
     # The boosts the source's settings leave from N on (networks N to the last), or five.
     count = max(1, boost["boosts"] - (at - source_start)) if fresh and boost.get("boosts") else 5
-    record = target / "refused_value.json"          # written by launch.py; a continued run must be given the same value
-    refused = f"CLIENT_REFUSED_VALUE={json.loads(record.read_text())['setting']} " if record.exists() else ""
+    # written by launch.py; a continued run must be given the same setting
+    record = next((r for r in (target / "refused_value.json", target / "refused_value_pending.json") if r.exists()), None)
+    refused = f"CLIENT_REFUSED_VALUE={json.loads(record.read_text())['setting']} " if record else ""
     print(f"continue it with: {refused}sbatch submit_client.sh "
           f"{target.relative_to(Path.cwd()) if target.is_relative_to(Path.cwd()) else target} -i {count}"
           + ("" if refused else "     (with the CLIENT_REFUSED_VALUE the source was started with, if it had one)"))
