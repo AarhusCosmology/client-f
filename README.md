@@ -565,6 +565,8 @@ training:
   # augment_schedule_factor: 3  # Only after `client.py augment`: the first training with the added
                             # points multiplies lr_patience, lr_grace and patience by this (1: off)
   # msre_ess_floor: 0.1     # Raises the msre constant while the weights collapse (0: off)
+  # target_tail: 1000       # Depths beyond 1000 x T x ndim / 2 below the best compressed logarithmically
+                            # in the arrays the network trains on (null: off; docs/target_tail.md)
   # warm_start: true        # Start each network from the previous one's weights, with
   # lr_schedule: none       # Or plateau, with lr_factor 0.3, lr_patience 75, lr_min 1e-6, lr_grace 100;
                             # patience is then unused

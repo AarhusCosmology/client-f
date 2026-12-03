@@ -234,6 +234,27 @@ Keep these:
   reads the earlier of that and `acquisition.boost.start_iteration`. Never rewrite the run's
   copy of its settings.
 
+## Before changing `training/target_tail.py`
+
+`training.target_tail` compresses depths beyond D' = `target_tail` x T x ndim / 2 below the best of the training
+targets; read [docs/target_tail.md](docs/target_tail.md). Keep these:
+
+* 1000 by default since 3 December 2026 (Steen), with `target_tail_boosts: true`; the evidence is in
+  config/config.py and the guide (full loops on the real 44-parameter Euclid likelihood in four boxes and a
+  58-parameter Gaussian). `null` is the loop as before.
+* It compresses the arrays a training sees (the network's, the members' selection set, the arrays the audit
+  fine-tunes on), never the dataset or its files. It is the identity within D' of the best, so the chain, the
+  audit's comparisons, the boosts' points and every posterior, profile and evidence are unchanged by it.
+* A run whose training sets hold no point beyond D' trains on the same arrays as with `null`
+  (`tests/test_target_tail.py` compares the loop's batch errors): that is why the default leaves runs near a
+  posterior as they were. Keep the compression applied, and its expansion of the predictions at the tempered
+  batch, whether or not a point is beyond D'; only the log line is left out then.
+* The error at a tempered batch compares expanded predictions with true values; a network loaded, not trained, in
+  a continued start takes the training set's best for it. A boost's error at its own points is not expanded:
+  those points lie within D'.
+* Judge a change in full loops. Network 0 retrained alone showed little (no gain in the physical ±10 sigma box,
+  about 40% at ±20 and ±25 sigma); in full loops at ±25 sigma the gain came from network 1 on (606 -> 45.5).
+
 ## Before changing the mixing test of the modes
 
 `acquisition.boost.mixing` and `python client.py modes` (`sampling/modes.py`,

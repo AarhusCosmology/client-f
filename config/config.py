@@ -826,6 +826,27 @@ class TrainingConfig:
     # that resolve a comb run 1.7-2.6 times a default training, so a limit below about 2 can stop
     # them.
     member_epochs_limit: float | None = None
+    # target_tail: the far tail of the training targets compressed, in units of acquisition.target_temperature x
+    # ndim / 2 (D' below): a depth d = best - y beyond D' becomes D' (1 + ln(d / D')), continuous with a continuous
+    # first derivative, monotonic, and the identity within D' of the best (training/target_tail.py). The training
+    # set's files keep the true values; the network, its msre loss, its ESS floor and output scale, the members'
+    # selection set and the audit's fine-tunes see the compressed ones, and the error at a tempered batch compares
+    # the expanded predictions with true values. 1000 by default since 3 December 2026 (Steen); null: the targets as
+    # they are. WHY: in wide boxes a few design points thousands of times deeper than the posterior set the output
+    # scale (CLOE, 44 parameters, +-25 whitened sigma: 107 of 3100 below -1e6, to -3e8; target spread 8.6e6, 1.5e5
+    # capped). Full loops on the real CLOE likelihood, seed 42: the hand-over came at network 8 instead of 25 at +-25
+    # sigma (28 333 true evaluations against 83 449, the last tempered chain within 0.24 sd of the control's), 6
+    # instead of 11 at +-20, 5 instead of 10 at +-15, and 5 as before at +-10 sigma (29 of 3100 points beyond D'),
+    # where all five boost batches were lower than the control's (0.471 against 0.52 after five) and the corrected
+    # ln Z the same. On a 58-parameter Gaussian (2460 of 3100 design points beyond D') it was ahead of its control at
+    # every network (8.4 against 9.8 at network 11) and its late false maximum was 18 times lower. Near a posterior the compression is the identity: a run whose training
+    # sets hold no point beyond D' trains on the same arrays as without it. docs/target_tail.md has the tables.
+    target_tail: float | None = 1000.0
+    # target_tail_boosts: target_tail in the trainings of the boost phase as well (true by default; no effect when
+    # target_tail is null). WHY: without it the boosts train on the uncompressed tail again; at +-25 whitened sigma
+    # the first network trained on boost points had a scatter of 4.04 at its boost batch with it and 4.51 without,
+    # and at +-10 sigma every boost batch was lower with it.
+    target_tail_boosts: bool = True
 
     @property
     def member_combine_method(self):
@@ -892,6 +913,15 @@ class TrainingConfig:
         weight_decay = float(d.get("weight_decay", 0.01))
         if not weight_decay >= 0.0:
             raise ValueError("training.weight_decay must be at least 0 (0: Adam, no decay)")
+        target_tail = d.get("target_tail", 1000.0)
+        if target_tail is not None:
+            target_tail = float(target_tail)
+            if not target_tail > 0.0:
+                raise ValueError("training.target_tail must be positive (in units of target_temperature x ndim / 2), "
+                                 "or null for the targets as they are")
+        tail_boosts = d.get("target_tail_boosts", True)
+        if not isinstance(tail_boosts, bool):
+            raise ValueError("training.target_tail_boosts must be true or false")
         settings = _member_settings(d.get("member_settings"), members, pilot, str(d.get("lr_schedule", "none")),
                                     bool(d.get("warm_start", True)))
         epochs_limit = d.get("member_epochs_limit")
@@ -906,6 +936,8 @@ class TrainingConfig:
                                  "plateau schedule's staircase)")
         return cls(
             weight_decay=weight_decay,
+            target_tail=target_tail,
+            target_tail_boosts=tail_boosts,
             member_settings=settings,
             member_epochs_limit=epochs_limit,
             augment_schedule_factor=factor,

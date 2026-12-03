@@ -23,6 +23,12 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
 - **Stopping.** `convergence.metric: tempered_batch_scatter`: the scatter of network minus truth at the tempered batch is
   below 1.2 T for two networks running. A hand-over rule, not a certificate of accuracy ([guide](docs/tempered_convergence.md)).
 - **The batch's own test.** Every acquisition reports the error of the network that chose it, at no extra true call.
+- **The far tail of the targets.** `training.target_tail`, 1000 by default (3 December 2026): depths more than 1000 x T x
+  ndim / 2 below the best are compressed logarithmically in the arrays the network trains on, in the tempered loop
+  and the boosts, so that a few design points thousands of times deeper than the posterior do not set the output
+  scale. On the 44-parameter Euclid likelihood in whitened boxes of ±15, ±20 and ±25 sigma the loop handed over at
+  networks 5, 6 and 8 instead of 10, 11 and 25, and at ±10 sigma as before, with lower errors at all five boosts
+  and the same evidence ([guide](docs/target_tail.md)).
 - **Speed and memory.** Batched selection, a preallocated chain buffer, `sampling.thin`, MPI workers that
   sleep while rank 0 trains, and the `chunked` schedule (`CLIENT_MPI_SCHEDULE`).
 - **Reproducibility.** A top-level `seed`, for all but the AIES proposals, which run under XLA.

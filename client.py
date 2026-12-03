@@ -755,6 +755,7 @@ def run_client(args):
             break
         print_master(f"\n--- Iteration {iteration}/{final_iteration} ---")
         members_on = trains_members(cfg.training.members, boost_start, iteration)
+        tail = None   # training.target_tail: (best, D') of this iteration's training, when its targets were compressed
         if master:
             iteration_start_time = time.monotonic()
             model_path = run.trained_models_dir / f"model_it_{iteration}.keras"
@@ -853,6 +854,29 @@ def run_client(args):
                 else:
                     print_master("Members: no point acquired since the previous training, so nothing to choose "
                                  "on; this network is trained once")
+
+            # ---- Far tail of the targets (training.target_tail) ----
+            # By default (1000; null: the targets as they are): depths beyond D' below the best compressed in the
+            # arrays this training, its members and the audit's fine-tunes see (training/target_tail.py). The dataset
+            # keeps true values. In the boost phase too, unless training.target_tail_boosts is false.
+            tail = None
+            in_boost_phase = boost_start is not None and iteration > boost_start
+            if (cfg.training.target_tail is not None
+                    and (cfg.training.target_tail_boosts or not in_boost_phase)):
+                from training.target_tail import compress, tail_scale
+
+                tail = (float(np.max(targets)),
+                        tail_scale(cfg.training.target_tail, cfg.acquisition.target_temperature, ndim))
+                spread = float(np.std(targets))
+                n_far = int(np.count_nonzero(tail[0] - np.asarray(targets, float) > tail[1]))
+                targets = compress(targets, *tail)    # the identity, value for value, when n_far is 0
+                if selection is not None:     # the members' selection set is compared with their compressed output
+                    selection = (selection[0], compress(selection[1], *tail))
+                if n_far:
+                    print_master(f"Far tail of the targets (training.target_tail {cfg.training.target_tail:g}"
+                                 + ("; boost phase" if in_boost_phase else "")
+                                 + f"): the {n_far} depths beyond {tail[1]:.0f} below the best compressed; target "
+                                 f"spread {spread:.3g} -> {float(np.std(targets)):.3g}")
 
             # ---- Background ----
             # Opt-in (acquisition.boost.background): once the training set holds boost
@@ -1651,9 +1675,19 @@ def run_client(args):
             elif master and len(new_targets):
                 from utils.held_out import describe, held_out_error
 
-                held_out = held_out_error(
-                    np.asarray(surrogate.network(np.asarray(new_inputs, dtype=np.float32))), new_targets,
-                    ignore=not_evaluated)
+                predicted = np.asarray(surrogate.network(np.asarray(new_inputs, dtype=np.float32)))
+                if (tail is None and cfg.training.target_tail is not None
+                        and not (boost_start is not None and iteration > boost_start)):
+                    # a network loaded, not trained, in this start: its training's best was the training set's
+                    from training.target_tail import tail_scale
+
+                    tail = (float(np.max(dataset.targets)),
+                            tail_scale(cfg.training.target_tail, cfg.acquisition.target_temperature, ndim))
+                if tail is not None:          # training.target_tail: the network's far values are compressed ones
+                    from training.target_tail import expand
+
+                    predicted = expand(predicted, *tail)
+                held_out = held_out_error(predicted, new_targets, ignore=not_evaluated)
                 print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus truth "
                              + describe(held_out))
 

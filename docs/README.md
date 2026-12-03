@@ -22,6 +22,7 @@ directly on GitHub.
 | Identify modes by measured mixing | [Mode analysis](boost_modes_mixing.md) |
 | Use a quadratic background and a known-mode region | [Background and region](boost_background_region.md) |
 | Train each network several times and keep the best | [Several trainings per network](members.md) |
+| Keep deep design points from setting the network's scale | [The far tail of the targets](target_tail.md) |
 | Understand peak injection | [Injection window](injection_window.md) |
 | Reuse true profile evaluations in later training | [Explicit augmentation](augment_training.md) |
 | Continue or recover a run | [Continuing and recovering a run](run_recovery.md) |
