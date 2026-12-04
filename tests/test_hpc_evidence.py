@@ -129,6 +129,21 @@ class Summary(unittest.TestCase):
         self.assertIn("ln Z (boost) | scatter of truth - network | effective samples | correction | ln Z (corrected) | error |\n"
                       "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n", text)
 
+    def test_the_boost_error_where_the_boost_records_one(self):
+        # Two modes with errors: the error of ln(Z1 + Z2) is that of the weighted sum. A boost from before
+        # (the spread of the halvings only) keeps its spread.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.run_folder(tmp)
+            modes = [dict(log_evidence=-15657.1, log_evidence_spread=0.004, log_evidence_error=0.03),
+                     dict(log_evidence=-15658.2, log_evidence_spread=0.02, log_evidence_error=0.08)]
+            (run / "boost" / "boost_it_25.json").write_text(json.dumps(dict(modes=modes)))
+            rows = evidence_summary.collect(run)
+            weights = np.exp(np.array([-15657.1, -15658.2]) - np.logaddexp(-15657.1, -15658.2))
+            self.assertAlmostEqual(rows[25]["boost"]["error"], np.hypot(weights[0] * 0.03, weights[1] * 0.08), places=12)
+            self.assertIsNone(rows[15]["boost"]["error"])
+            self.assertEqual(evidence_summary.boost_uncertainty(rows[15]["boost"]), 0.04)
+            self.assertEqual(evidence_summary.boost_uncertainty(rows[25]["boost"]), rows[25]["boost"]["error"])
+
     def test_recorded_targets_must_match_and_earlier_results_are_joined_by_network(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self.run_folder(tmp)

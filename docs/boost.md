@@ -370,6 +370,43 @@ the bias itself. The boost does both of the last two in one step.
    itself 6.168. Fitted to half the walkers, the mixture is a somewhat poorer proposal: its
    efficiency was 0.088 there against 0.114 with random rows, and 0.53 against 0.61 on 16-parameter
    chains of 64 walkers and 4000 steps.
+
+   With each ln Zhat_k comes its standard error, `log_evidence_error` (4 December 2026), which the
+   log gives after "+-". It is the first-order (delta-method) error of the mean over the halvings
+   (Frühwirth-Schnatter 2004): ln Zhat − ln Z = δ ln mean(u) − δ ln mean(v), with
+   u = l(y) / (s1 l(y) + s2 Zhat) at the draws y and v = 1 / (s1 l(x) + s2 Zhat) at the samples x,
+   plus the noise of the share of the draws inside R_k. The draws are independent. Every walker of
+   the chain is a chain of its own, so the scatter between the walkers of what each contributes to
+   δ ln mean(v), summed over the halvings, holds the chain's noise with all of its autocorrelation,
+   and no autocorrelation time is estimated. It costs nothing, draws no random number, and the
+   estimate and the spread are those of before.
+
+   The spread of the three halvings, `log_evidence_spread`, which the log gave after "+-" until
+   then, is still written but is not an error: the halvings share the chain and its noise. On
+   network 14 of the 44-parameter Euclid ΛCDM e2e run, 24 chains of a boost's settings (512
+   walkers, 10 000 steps, an autocorrelation time of 1930 steps, so some five per walker), started
+   on posterior states, gave ln Zhat that scatter by 0.0108 ± 0.0016 (0.0105 ± 0.0010 with the 8
+   earlier chains and 20 segments of one long chain). Over those chains:
+
+   | | in rms | 10-90% of the chains | ratio to the scatter |
+   |---|---|---|---|
+   | the error | 0.0097 | 0.0093-0.0103 | 0.93 |
+   | the spread of the halvings | 0.0120 | 0.0038-0.0164 (one 0.0009, one 0.027) | 1.14 |
+   | the spread / √3 | 0.0069 | 0.0022-0.0095 | 0.66 |
+   | the bridge on 5 segments of the chain in time, their scatter / √5 | 0.0123 | 0.0068-0.0164 | 1.17 |
+
+   Of the error, 0.0086 is the chain's and 0.0045 the draws'; the share of the draws inside the
+   box (0.68) was added after these chains and adds 0.0014 in quadrature (0.0098). Segments in time are too short at
+   five autocorrelation times per chain, and cost 38 s against 11 s for the bridge and 65 s for
+   the chain. The error reads 5 to 10% low there and on AR(1) chains of independent walkers
+   (`tests/test_bridge_error.py`; 44 parameters, 512 walkers of five autocorrelation times:
+   0.0101 against 0.0107 ± 0.0010): the halvings' mixtures, each fitted to walkers that the other
+   halvings bridge with, couple them a little beyond the walkers they share. The predicted
+   variance of one halving was right to 3% (2.12 × 10⁻⁴ against 2.17 × 10⁻⁴); the covariance
+   between two was 3.6 × 10⁻⁵ against 6.8 × 10⁻⁵ measured. On two 44-parameter Gaussians with the
+   chain's covariance (80 chains each, the same settings), one cut by the box (P(box) = 0.77) and
+   one narrowed to lie inside it, the error was 0.95 and 1.01 of the scatter (0.0064 against
+   0.0067, 0.0056 against 0.0055), and the spread 1.33 and 1.54.
    Then (1) with the boost's true values gives the corrected weights, and the effective number
    of points behind each mean, (sum w)^2 / sum w^2 with w = exp(D).
 

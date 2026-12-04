@@ -566,7 +566,8 @@ def main():
                 if previous is not None:
                     entry["against_previous"] = worst(compare(p, posteriors[previous]), run.names)
                 if it in run.mixtures:                         # a region of several ellipsoids: the network's weight in each
-                    entry["cells"] = [{key: cell[key] for key in ("weight", "log_evidence", "log_evidence_spread", "efficiency", "acceptance")}
+                    entry["cells"] = [{**{key: cell[key] for key in ("weight", "log_evidence", "log_evidence_spread", "efficiency", "acceptance")},
+                                       "log_evidence_error": cell.get("log_evidence_error")}
                                       for cell in run.mixtures[it]["cells"]]
                     entry["unreliable_cells"] = run.mixtures[it]["unreliable_cells"]
                 report["posterior"]["networks"].append(entry)

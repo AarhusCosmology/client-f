@@ -111,6 +111,13 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
   44-parameter networks, with a repeat spread of 0.01 that hid it (docs/boost.md, "Weights";
   `tests/test_bridge_split.py`). The repeat spread means something only with halves that do not
   depend on each other.
+* The error of a bridge ln Z is `log_evidence_error` (`bridge_log_evidence(..., return_error=True)`):
+  the delta-method error of the mean over the halvings, with the chain's noise from the scatter
+  between its walkers. Never quote the repeat spread, `log_evidence_spread`, as an error: three
+  halvings of one chain share its noise, and over 24 chains of one 44-parameter Euclid network
+  the spread went from 0.0009 to 0.027 where the chains' ln Z scatter by 0.0105 (the error: 0.0093
+  to 0.0103). Keep the error free of random numbers, so that asking for it changes neither the
+  estimate nor the random stream after it (`tests/test_bridge_error.py`).
 * The corrected weights are only as good as the effective number of points behind them. Keep
   that number in the log and the report. A point the likelihood refused (a -inf return, or
   the run's refused value) has weight zero and stays in the denominator of its mode's mean,

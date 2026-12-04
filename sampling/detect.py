@@ -116,7 +116,8 @@ def main(argv=None):
         run=run.name, iteration=iteration, temperature=temperature, region=saved.name if region is not None else None,
         target=target,
         decided_by="fixed barrier" if args.barrier_only else "measured mixing", parameters=names,
-        modes=[dict(weight=m["weight"], log_evidence=m["log_evidence"], log_evidence_spread=m["log_evidence_spread"],
+        modes=[dict(weight=m["weight"], log_evidence=m["log_evidence"], log_evidence_error=m.get("log_evidence_error"),
+                    log_evidence_spread=m["log_evidence_spread"],
                     efficiency=m["efficiency"], walkers=m["walkers"], samples=int(len(m["x"])),
                     peak=np.asarray(m["peak"], float).tolist(), peak_value=m["peak_value"],
                     mean=m["x"].mean(axis=0).tolist(), std=m["x"].std(axis=0).tolist()) for m in modes],
@@ -125,8 +126,8 @@ def main(argv=None):
 
     print(f"\n{len(modes)} mode{'s' if len(modes) > 1 else ''} ({report['decided_by']}):")
     for k, m in enumerate(modes):
-        print(f"  mode {k + 1}: weight {100 * m['weight']:.1f}%, log evidence {m['log_evidence']:.2f} "
-              f"+- {m['log_evidence_spread']:.2f}, highest value {m['peak_value']:.2f}")
+        print(f"  mode {k + 1}: weight {100 * m['weight']:.1f}%, log evidence {m['log_evidence']:.3f} "
+              f"+- {m['log_evidence_error']:.3f}, highest value {m['peak_value']:.2f}")
         if len(modes) > 1:
             first = modes[0]
             spread = np.sqrt(0.5 * (first["x"].var(axis=0) + m["x"].var(axis=0)))

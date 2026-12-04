@@ -361,14 +361,62 @@ def _halves(count, walkers, repeat, rng):
     return np.flatnonzero(in_fit), np.flatnonzero(~in_fit)
 
 
+ERROR_TIME_BLOCKS = 20     # clusters of one walker's rows for the error: consecutive blocks
+
+
+def _error_clusters(count, walkers):
+    """The cluster of every row for the error of the bridge: groups of rows whose noise is
+    independent of the other groups'. Walkers of an ensemble chain (rows as
+    chain().reshape(-1, ndim) has them), consecutive blocks of one walker, or single rows."""
+    if walkers is None:
+        return np.arange(count)
+    if walkers == 1:
+        return np.arange(count) * min(ERROR_TIME_BLOCKS, count) // count
+    return np.arange(count) % walkers
+
+
+def _bridge_error_terms(l1, l2, r, s1, s2, clusters, count):
+    """First-order (delta-method) pieces of the error of one bridge estimate r (Fruhwirth-Schnatter
+    2004; at the optimal bridge's fixed point the dependence of both means on r cancels):
+    r - ln Z = d ln(mean u) - d ln(mean v), with u = l(y) / (s1 l(y) + s2 Z) at the mixture's
+    draws y and v = 1 / (s1 l(x) + s2 Z) at the posterior samples x. Returns what each of
+    `count` clusters of the x (`clusters`, one per x) contributes to d ln(mean v), the sum of
+    (v / mean v - 1) / n1 over its x, and the variance of d ln(mean u) for independent draws."""
+    from scipy.special import logsumexp
+
+    log_v = -np.logaddexp(s1 + l1, s2 + r)
+    log_u = l2 - np.logaddexp(s1 + l2, s2 + r)
+    v = np.exp(log_v - logsumexp(log_v) + np.log(len(l1)))      # mean 1
+    u = np.exp(log_u - logsumexp(log_u) + np.log(len(l2)))
+    return (np.bincount(clusters, weights=(v - 1.0) / len(l1), minlength=count),
+            float(np.sum((u - 1.0) ** 2) / (len(l2) * max(len(l2) - 1, 1))))
+
+
 def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=20000, widen=1.3,
-                        repeats=3, walkers=None):
+                        repeats=3, walkers=None, return_error=False):
     """log of the integral of exp(values) over the region `inside`, from samples x of
     exp(values) there (f = values(x)): bridge sampling (Meng and Wong) against a Gaussian
     mixture fitted to one half of the samples, widened, and cut to the region, with n samples
     of the other half. Returns the mean over `repeats` halvings, their spread, and the
     efficiency of the mixture as an importance proposal (1: it is the posterior; near 0: do
-    not trust the number).
+    not trust the number); with `return_error`, also the standard error of the mean.
+
+    The spread is the standard deviation of three halvings of one chain, which share its noise:
+    it is not an error. On network 14 of the 44-parameter Euclid e2e run (24 chains of a boost's
+    settings, 4 December 2026) it went from 0.0009 to 0.027, where the chains' ln Z scatter by
+    0.0105. The error is the delta-method error of the mean over the halvings (Fruhwirth-Schnatter
+    2004): the noise of the mixture's draws, which are independent (with that of the share of them
+    inside the region, which normalises the mixture there), and that of the chain, from
+    the scatter between its walkers. Every walker of an ensemble chain is a chain of its own, and
+    what it contributes over all its stored rows holds its whole autocorrelation, without an
+    estimate of the autocorrelation time. A walker's contributions to the halvings are summed
+    before the scatter is taken, which counts the chain they share. One walker: 20 consecutive
+    blocks of its rows instead (batch means); no `walkers`: independent rows. It costs nothing
+    beyond the estimate, draws no random numbers and changes neither the estimate nor the spread.
+    On those 24 chains it was 0.0093 to 0.0103 (0.0097 in rms). It reads 5 to 10% low there and on
+    AR(1) chains (tests/test_bridge_error.py): the halvings' mixtures, each fitted to walkers the
+    other halvings bridge with, couple the halvings a little beyond the walkers they share, at
+    second order, which the error leaves out, as it leaves out the noise of the fit itself.
 
     The mixture must not have seen the samples it is bridged with: a mixture fitted to points
     lies higher at them than at other draws of the posterior, and the estimate comes out low.
@@ -394,6 +442,8 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
             raise ValueError(f"{len(x)} samples are not a chain of {walkers} walkers of at least two stored steps each")
         n = min(n, len(x) // 2 if walkers == 1 else walkers // 2 * (len(x) // walkers))
     out, efficiency = [], []
+    cluster = _error_clusters(len(x), walkers)
+    influence, draw_variance, used = np.zeros(cluster.max() + 1), 0.0, []
     for repeat in range(repeats):
         if walkers is None:
             order = rng.permutation(len(x))
@@ -411,7 +461,7 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
         draws = rng.permutation(mixture.sample(4 * n)[0]) * width + lower
         keep = inside(draws)
         if not keep.any():                     # no estimate: the callers refuse a non-finite one
-            return float("nan"), float("nan"), 0.0
+            return (float("nan"), float("nan"), 0.0) + ((float("nan"),) if return_error else ())
         accepted = max(keep.mean(), 1.0 / len(keep))
         y = draws[keep][:n]
         log_g = lambda z: mixture.score_samples(unit(z)) - np.log(accepted) - np.log(width).sum()
@@ -429,17 +479,31 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
         out.append(r)
         w = np.exp(l2 - logsumexp(l2))
         efficiency.append(1.0 / np.sum(w ** 2) / n2)
-    return float(np.mean(out)), float(np.std(out, ddof=1)) if repeats > 1 else 0.0, float(np.mean(efficiency))
+        if return_error:
+            by_cluster, of_draws = _bridge_error_terms(l1, l2, r, s1, s2, cluster[use], len(influence))
+            influence += by_cluster
+            # and that of the share of the draws inside the region, which shifts r one for one
+            draw_variance += of_draws + (1.0 - accepted) / (accepted * len(keep))
+            used.append(len(np.unique(cluster[use])))
+    result = float(np.mean(out)), float(np.std(out, ddof=1)) if repeats > 1 else 0.0, float(np.mean(efficiency))
+    if not return_error:
+        return result
+    # The mean over the halvings: each cluster's contributions summed over them (they share the
+    # chain), the draws independent. m / (m - 1) for the mean taken out of every halving.
+    m = float(np.mean(used))
+    chain_variance = m / max(m - 1.0, 1.0) * np.sum((influence / repeats) ** 2)
+    return result + (float(np.sqrt(chain_variance + draw_variance / repeats ** 2)),)
 
 
 def mode_log_evidence(k, *arguments, **options):
     """bridge_log_evidence of mode k, or a stop before any true call: all the modes' weights are
     fractions of one sum, so one that is not finite leaves none of them known."""
-    log_z, spread, efficiency = bridge_log_evidence(*arguments, **options)
-    if not np.isfinite([log_z, spread, efficiency]).all() or efficiency <= 0:
+    found = bridge_log_evidence(*arguments, **options)
+    log_z, efficiency = found[0], found[2]
+    if not np.isfinite(found).all() or efficiency <= 0:
         raise ValueError(f"mode {k + 1}: the bridge estimate of its evidence failed (log evidence {log_z}, "
                          f"proposal efficiency {efficiency}), so the modes' weights are not known")
-    return log_z, spread, efficiency
+    return found
 
 
 def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, candidate_barrier,
@@ -553,7 +617,8 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
     `temperature` (at least `walkers` of them are used). Returns (modes, info): modes is a list,
     heaviest first, of dicts with x (samples, float32), f (predict at them), log_evidence,
-    log_evidence_spread, efficiency, weight, walkers; info has the temperatures, the number of
+    log_evidence_error (its standard error), log_evidence_spread (the spread of the bridge's
+    halvings), efficiency, weight, walkers; info has the temperatures, the number of
     walkers dropped and the shares of dropped groups.
 
     mixing: None (the default) groups the maxima with the fixed `barrier`. A number in (0, 1)
@@ -639,10 +704,11 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         chain = np.array(sampler.chain())                  # (stored steps, walkers, ndim)
         x = chain.reshape(-1, len(lower))
         f = np.array(sampler.log_prob(), float).reshape(-1)
-        log_z, spread, efficiency = mode_log_evidence(k, x, f, values, inside, lower, upper, components, rng,
-                                                      walkers=chain.shape[1])
+        log_z, spread, efficiency, error = mode_log_evidence(k, x, f, values, inside, lower, upper, components, rng,
+                                                             walkers=chain.shape[1], return_error=True)
         peak = peaks[labels == k][np.argmax(values(peaks[labels == k]))]
-        modes.append(dict(x=x, f=f, log_evidence=log_z, log_evidence_spread=spread, efficiency=efficiency,
+        modes.append(dict(x=x, f=f, log_evidence=log_z, log_evidence_spread=spread, log_evidence_error=error,
+                          efficiency=efficiency,
                           walkers=int(len(cloud)), peak=peak, peak_value=float(values(peak[None])[0]),
                           acceptance=float(np.mean(sampler.acceptance_fraction().numpy()))))
         modes[-1].update(max_tau=float(sampler.max_tau), steps=int(steps),
@@ -654,7 +720,8 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     for m in modes:
         m["weight"] = float(np.exp(m["log_evidence"] - total))
     for k, m in enumerate(modes):
-        log(f"   mode {k + 1}: weight {100 * m['weight']:.1f}% (log evidence {m['log_evidence']:.2f} +- {m['log_evidence_spread']:.2f}, "
+        log(f"   mode {k + 1}: weight {100 * m['weight']:.1f}% (log evidence {m['log_evidence']:.3f} +- {m['log_evidence_error']:.3f}, "
+            f"spread of the halvings {m['log_evidence_spread']:.3f}, "
             f"proposal efficiency {m['efficiency']:.2f}); {m['walkers']} walkers; highest value {m['peak_value']:.2f}")
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
                        walkers=int(walkers), barrier=float(barrier),

@@ -73,6 +73,11 @@ from chain_sampling import chain_sampling
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the CLiENT checkout, for run.layout
 
 
+def boost_uncertainty(boost):
+    """The boost's ln Z error where its boost_it_N.json records one, else the spread of its halvings."""
+    return boost["error"] if boost.get("error") is not None else boost["spread"]
+
+
 def log_mean_exp(d):
     """ln of the mean of exp(d). An entry of -inf weighs nothing and is counted in the mean."""
     return float(logsumexp(d) - np.log(len(d)))
@@ -324,8 +329,13 @@ def collect(run):
             modes = json.loads(boost.read_text())["modes"]
             values = np.array([m["log_evidence"] for m in modes if "log_evidence" in m], float)
             if len(values) == len(modes):
+                # The error of ln sum Z_k from the modes' errors (boosts from 4 December 2026 on; before,
+                # only the spread of the bridge's halvings, which is not an error: docs/boost.md, "Weights").
+                errors = [m.get("log_evidence_error") for m in modes]
+                weights = np.exp(values - logsumexp(values))
                 row["boost"] = dict(value=float(logsumexp(values)),
-                                    spread=float(max(m.get("log_evidence_spread", 0.0) for m in modes)), modes=len(modes))
+                                    spread=float(max(m.get("log_evidence_spread", 0.0) for m in modes)), modes=len(modes),
+                                    error=None if None in errors else float(np.sqrt(np.sum((weights * errors) ** 2))))
         check = run / "analysis" / f"true_check_it_{iteration}.npz"
         if check.exists():
             found = correction(check, rng, refused_value=refused_value)
@@ -396,7 +406,7 @@ def main():
                 f"| {label} | {row.get('training_points', '-')} | {entry['lnZ']:.2f} | {entry['sigma']:.2f} | "
                 + ("-" if entry is reference or not same_convention(entry, reference) else f"{difference:+.2f} ({difference / together:+.1f} sigma)")
                 + f" | {entry['H']:.1f} | {entry['dead']} | {entry['minutes']:.0f} | {'region' if entry['region'] else 'box'} | "
-                + ("-" if boost is None else f"{boost['value']:.2f} ± {boost['spread']:.2f}")
+                + ("-" if boost is None else f"{boost['value']:.2f} ± {boost_uncertainty(boost):.2f}")
                 + " | " + ("-" if corrected is None else f"{corrected['scatter']:.2f}")
                 + " | " + ("-" if corrected is None else f"{corrected['effective']:.0f} of {corrected['points']}")
                 + " | " + ("-" if corrected is None else f"{corrected['value']:+.2f} ± {corrected['error']:.2f}")
@@ -493,7 +503,7 @@ def main():
                     fmt="o", color="C0", mfc="white", capsize=3, label="network (BEST, tagged runs)")
     boosts = [t for t in main_rows if t["boost"]]
     if boosts:
-        ax.errorbar([t["network"] - 0.15 for t in boosts], [t["boost"]["value"] for t in boosts], [t["boost"]["spread"] for t in boosts],
+        ax.errorbar([t["network"] - 0.15 for t in boosts], [t["boost"]["value"] for t in boosts], [boost_uncertainty(t["boost"]) for t in boosts],
                     fmt="s", color="C2", capsize=3, label="network (its boost's bridge sampling)")
     fixed_rows = [t for t in main_rows if t["lnZ_corrected"] is not None]
     if fixed_rows:

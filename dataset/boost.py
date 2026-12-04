@@ -136,7 +136,7 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
         points.append(mode["x"][rows])
         predicted.append(mode["f"][rows])
         label.append(np.full(len(rows), k))
-    summary = [dict(weight=m["weight"], log_evidence=m["log_evidence"],
+    summary = [dict(weight=m["weight"], log_evidence=m["log_evidence"], log_evidence_error=m.get("log_evidence_error"),
                     log_evidence_spread=m["log_evidence_spread"], efficiency=m["efficiency"],
                     walkers=m["walkers"], peak=np.asarray(m["peak"], float).tolist(),
                     peak_value=m["peak_value"], acceptance=m["acceptance"],

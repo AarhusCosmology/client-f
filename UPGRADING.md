@@ -36,6 +36,12 @@ None of these changes a result ([a run's files](docs/run_files.md)):
 - Networks are saved without the optimizer's state; nothing loaded it.
 - A profile study begun now keeps the finished nodes of its true stage in one `nodes.jsonl`; read them with
   `profiles.nodes.read_nodes`. A study with node files goes on writing node files.
+- The bridge ln Z of a boost's mode, a region's cell and `client.py modes` comes with its standard error,
+  `log_evidence_error` in `boost_it_N.json`, the modes file and the cells of a mixture, and the log's "+-" is that error
+  (4 December 2026). `log_evidence_spread`, the spread of the bridge's three halvings that the log gave before, is still
+  written; it is not an error ([guide](docs/boost.md), "Weights"). `hpc/analysis/evidence_summary.py` shows the error where a
+  boost file has one and the spread where it has not. `bridge_log_evidence` returns the error only when asked
+  (`return_error=True`); its estimate, spread and random numbers are those of before.
 
 ## What is refused now
 
