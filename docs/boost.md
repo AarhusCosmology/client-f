@@ -352,7 +352,8 @@ the bias itself. The boost does both of the last two in one step.
 
    The log reports the weights Zhat_k / sum Zhat as the network has them, the spread of
    log Zhat_k over three halvings of the walkers, and the efficiency of g as an importance
-   proposal.
+   proposal. With `bridge_split: ensembles` the halves are halves of the chain's independent
+   ensembles instead (below).
 
    The x must be points g was not fitted to. A mixture lies higher at the points it was fitted
    to than at other draws of the posterior, so that l(x) is too small there and Zhat too low.
@@ -406,7 +407,10 @@ the bias itself. The boost does both of the last two in one step.
    between two was 3.6 × 10⁻⁵ against 6.8 × 10⁻⁵ measured. On two 44-parameter Gaussians with the
    chain's covariance (80 chains each, the same settings), one cut by the box (P(box) = 0.77) and
    one narrowed to lie inside it, the error was 0.95 and 1.01 of the scatter (0.0064 against
-   0.0067, 0.0056 against 0.0055), and the spread 1.33 and 1.54.
+   0.0067, 0.0056 against 0.0055), and the spread 1.33 and 1.54. Over 340 further chains of those
+   two Gaussians (5 December 2026) the error was 1.05 ± 0.04 of the scatter, and over 140 of them
+   the predicted covariance between two halvings, 6.4 × 10⁻⁶, agreed with the measured
+   3.3 ± 4.4 × 10⁻⁶.
 
    Halves by walker are not quite independent either (4-5 December 2026). The stretch move ties a
    walker to its partners: over the boost's chains of the 44-parameter Gaussian (150 chains), the
@@ -415,23 +419,33 @@ the bias itself. The boost does both of the last two in one step.
    sits a little high at the other's samples, and Zhat_k comes out low: by 0.0035 ± 0.0005 on the
    Gaussian inside the box (120 chains) and 0.0038 ± 0.0006 on the one the box cuts (80), against
    iid draws bridged with the same mixture by 0.0026 ± 0.0007; on network 14 by 0.007-0.009 ± 0.003,
-   about its error, the autocorrelation there being longer and the mixture poorer. Run each mode's
-   chain as independent ensembles instead (`posterior_modes(..., bridge_split="ensembles")`: an AIES
-   sampler with `groups=2`, whose walkers draw their partners in their own group only, the same
-   number of network calls) and fit the mixture to half of them: no bias (−0.0003 ± 0.0005 and
-   +0.0007 ± 0.0008), and the scatter of the boost's halving inside the box (0.0055 against 0.0056)
-   and on network 14 (0.0105 against 0.0106); 0.0075 against 0.0056 on the Gaussian the box cuts,
-   0.0062 with four ensembles (`bridge_ensembles=4`). Halving the steps as well as the walkers
-   (`bridge_split="time"`) removes only half of the bias, the coupling lasting long, and scatters
-   1.3 to 1.7 times more. With ensembles a halving and its mirror (fit to A and bridged with B,
-   fit to B and bridged with A) share no walker, so the delta method gives them no covariance, but
-   the second-order products of fit and sample fluctuations correlate them by 0.14 ± 0.05 (two
-   ensembles) and 0.15 ± 0.05 (four) of a halving's variance (140 chains of the two Gaussians).
-   `log_evidence_error` adds 0.15 of it for every pair of mirrors (`MIRROR_CORRELATION` in
-   sampling/modes.py), which raises the error by about 12% with two ensembles and 6% with four:
-   the scatter over the error is then 1.01 ± 0.06 for both, against 1.13 and 1.07 without, and
-   0.95 ± 0.04 for the walker halving (340 chains). `acquisition.boost.bridge_split: ensembles`
-   switches it on; the walker halving stays the default.
+   about its error, the autocorrelation there being longer and the mixture poorer.
+
+   `bridge_split: ensembles` (opt-in, 5 December 2026) removes it. Each mode's chain runs as
+   `bridge_ensembles` independent AIES ensembles (2 or 4; by default 4 where each keeps at least
+   2 ndim of the `walkers`, else 2), whose walkers draw their partners in their own ensemble only
+   (`AIESampler(groups=)`), for the same number of network calls; g is fitted to half of the
+   ensembles and bridged with the others, each way in turn (4 halvings with two ensembles; with
+   four, the three ways of pairing them, 6 halvings). No bias: −0.0003 ± 0.0005 and
+   +0.0007 ± 0.0008 on the two Gaussians with two ensembles, +0.0001 ± 0.0008 and
+   −0.0001 ± 0.0007 with four, and +0.0086 ± 0.0031 above the walker halving on network 14. The
+   scatter is the walker halving's inside the box (0.0055 against 0.0056) and on network 14
+   (0.0105 against 0.0106); on the Gaussian the box cuts it is 0.0075 with two ensembles and
+   0.0062 with four, against 0.0056. Chains of one and of several ensembles take the same time,
+   with the same acceptance and autocorrelation time (within 4%). The walker halving stays the
+   default until the ensembles have run in a real boost.
+
+   A halving and its mirror (g fitted to A and bridged with B, and fitted to B and bridged with A)
+   share no walker, so the delta method gives them no covariance, but the second-order products of
+   fit and sample fluctuations correlate them: by 0.14 ± 0.05 (two ensembles) and 0.15 ± 0.05
+   (four) of a halving's variance over 140 chains of the two Gaussians. `log_evidence_error` adds
+   0.15 of it for every pair of mirrors (`MIRROR_CORRELATION` in sampling/modes.py), about 12% on
+   the error with two ensembles and 6% with four. The error is then 0.99 ± 0.06 of the scatter
+   with both, against 0.88 and 0.93 without; the value is measured on Gaussians only, and four
+   ensembles depend on it three times less than two. Halving the steps as well as the walkers
+   (`bridge_log_evidence(..., split="time")`, no setting) removes only half of the bias, the
+   coupling lasting long, and scatters 1.3 to 1.7 times more.
+
    Then (1) with the boost's true values gives the corrected weights, and the effective number
    of points behind each mean, (sum w)^2 / sum w^2 with w = exp(D).
 

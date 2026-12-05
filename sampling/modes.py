@@ -16,8 +16,9 @@ not a good estimate of their weights at T = 1, and a T = 1 chain stays where it 
      region of a mode: where its Gaussian, fitted to its T = 1 walkers, is the nearest);
   4. the evidence of each mode, the integral of exp(log-likelihood) over its region, by bridge
      sampling between the mode's chain and a Gaussian mixture fitted to the walkers of one half
-     of it, bridged with the other half. The weights of the modes are the ratios of the
-     evidences.
+     of it, bridged with the other half (with bridge_split="ensembles", the chain runs as
+     independent ensembles and the halves are halves of them). The weights of the modes are the
+     ratios of the evidences.
 
 With one mode, steps 1 and 3 are a T = 1 chain and step 4 its evidence.
 

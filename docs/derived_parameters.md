@@ -303,7 +303,11 @@ bridged with other random rows of it ([boost.md](boost.md), "Weights"). It is no
 the walkers of one half and bridged with the other: on chains of that size, of a Gaussian and
 a mildly bent one of the same known ln Z (three seeds each), ln Z came out 0.007 low on average and at
 most 0.024, against 0.10 to 0.12 with random rows. The bent mode's weight has not been
-measured again. The mixture is fitted to half the walkers, so its efficiency is lower than it
+measured again. Part of what is left is likely the coupling of one ensemble's walkers through the
+stretch move, which makes the walker halving read low and grows on short chains (0.0035 on
+44-parameter Gaussians at 10 000 steps, 0.027 at 2000; [boost.md](boost.md), "Weights"). The boosts
+can avoid it with `bridge_split: ensembles`; the cells always use the walker halving, and a bias
+shared by like cells cancels in their weights. The mixture is fitted to half the walkers, so its efficiency is lower than it
 was (0.53 against 0.61 on those chains, 0.088 against 0.114 on a 44-parameter network), and
 a cell near the mark of 0.1 may now be marked where it was not. Repeat
 spread measures numerical bridge stability, not uncertainty from incomplete exploration.
