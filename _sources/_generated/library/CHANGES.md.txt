@@ -1,0 +1,140 @@
+```{note}
+Maintained source: [CHANGES.md](https://github.com/AarhusCosmology/client-f/blob/819e56c2df83b5ecd7a215410d839b959d58bfc3/CHANGES.md). Measurements keep their original settings; consult the [current defaults](../../configuration.md) before starting a new run.
+```
+
+# What this version adds
+
+CLiENT as first released builds a network on the true likelihood in a tempered loop and samples it. This version keeps
+that loop and adds what real, high-dimensional and non-Gaussian likelihoods turned out to need, and tools for inference
+beyond the posterior. Most of it is opt-in: `input/recommended_near_gaussian.yaml` and `input/recommended_non_gaussian.yaml`
+are the settings the real runs have used. [UPGRADING.md](UPGRADING.md) says what changes for an existing run or
+setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its measurements.
+
+## The tempered loop
+
+- **The loss.** `training.msre_ess_floor`, on by default: `msre`'s constant is raised until the weights' effective sample
+  size holds, so that the loss does not collapse onto a few points when the design misses the peak. On a 29-parameter
+  target the credible metric went from 260 times its noise floor to 8 times.
+- **Warm starts.** `training.warm_start`, on by default, with the raw predictions kept when the scalers change: 2.95 and 2.54 times fewer
+  epochs at 58 and 31 parameters, at equal or better accuracy.
+- **The learning rate.** `training.lr_schedule: plateau`, opt-in, with a stopper that starts counting when the rate has
+  reached its floor. Better on a dense design and worse on a sparse 58-parameter one; all real runs have used it.
+- **Injection.** `prior.n_inject` and `acquisition.n_inject`: points from a quadratic fit. Both
+  fit only the points near the best; on real likelihoods in a wide box the fit to all points put them thousands of
+  log-units below the peak ([guide](docs/injection_window.md)).
+- **The audit.** `acquisition.audit`: true evaluations at the network's own maxima before the acquisition chain runs. It
+  corrects optimism only ([guide](docs/audit_optima.md)).
+- **Stopping.** `convergence.metric: tempered_batch_scatter`: the scatter of network minus truth at the tempered batch is
+  below 1.2 T for two networks running. A hand-over rule, not a certificate of accuracy ([guide](docs/tempered_convergence.md)).
+- **The batch's own test.** Every acquisition reports the error of the network that chose it, at no extra true call.
+- **The far tail of the targets.** `training.target_tail`, 1000 by default (3 December 2026): depths more than 1000 x T x
+  ndim / 2 below the best are compressed logarithmically in the arrays the network trains on, in the tempered loop
+  and the boosts, so that a few design points thousands of times deeper than the posterior do not set the output
+  scale. On the 44-parameter Euclid likelihood in whitened boxes of ±15, ±20 and ±25 sigma the loop handed over at
+  networks 5, 6 and 8 instead of 10, 11 and 25, and at ±10 sigma as before, with lower errors at all five boosts
+  and the same evidence ([guide](docs/target_tail.md)).
+- **Speed and memory.** Batched selection, a preallocated chain buffer, `sampling.thin`, MPI workers that
+  sleep while rank 0 trains, and the `chunked` schedule (`CLIENT_MPI_SCHEDULE`).
+- **Reproducibility.** A top-level `seed`, for all but the AIES proposals, which run under XLA.
+
+## The boosts
+
+- **`acquisition.boost`**: from an iteration on, the new points are posterior samples of the network, the same number from each mode.
+  Weights of separated modes come from per-mode evidences, and are also given corrected by the true values
+  ([guide](docs/boost.md)).
+- **What counts as a mode.** `mixing` decides by measured mixing in place of a fixed barrier; `mode_depth` leaves out modes far
+  below the highest; `balance_floor` gives very light modes less than an equal share ([guide](docs/boost_modes_mixing.md)).
+- **The modes' evidences.** Each is bridged between the mode's chain and a Gaussian mixture fitted to the other half of the
+  chain's walkers, with its standard error, `log_evidence_error`. `bridge_split: ensembles` runs the chain as independent
+  ensembles and bridges half of them against the others, which removes a small low bias from the coupling of one
+  ensemble's walkers (about one error on a 44-parameter Euclid network) ([guide](docs/boost.md), "Weights").
+- **Where the network is believed.** `region` confines chains and searches to where verified boost points reach; `region_quantile`
+  makes that reach robust against a far point ([guide](docs/boost_background_region.md)).
+- **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least
+  squares to the rows near the best, as the injection does); `train_domain` trains only near the posterior;
+  a warm-started training of the boost phase keeps the weights at the end of its schedule, and one from random weights
+  does with `training.random_start_weights: last`. The warm start stays the default in the
+  boosts; `training.warm_start: false` (random weights) is for a likelihood on which warm-started networks stop improving
+  ([guide](docs/boost.md)).
+- **Several trainings per network.** `training.members` trains each network of the boost phase K times, the extra ones from
+  random weights on ranks that would otherwise wait, and keeps one; the tempered phase trains every network once. With
+  `training.member_pilot` it is chosen by true evaluations at each member's own posterior points, which catches false
+  maxima that the boost points do not see; its score leaves out each member's constant offset, which changes no posterior
+  (`training.member_pilot_score`). On GPUs each TensorFlow process takes one GPU with memory growth, so that
+  the members share them (`training.member_device`), the TensorFlow processes of a node in turn over its GPUs
+  ([guide](docs/members.md)). Wherever the pilot runs, the members' average, weighted by 1/pilot error², is scored at
+  the pilot as one more candidate and becomes the network where it beats the kept member by more than 10%
+  (`training.member_combine: auto`, the default; `keep` switches it off): 0.68 times the kept member's error on a
+  58-parameter Gaussian, 0.85 where it was used on real axion runs, and no network made worse by more than 3% of 445;
+  the next training still starts from the kept member. In a loop on an axion network-truth run with 12 members it
+  waited until the comb was resolved and then gave 0.63-0.86 of the kept member's error; on a near-Gaussian
+  44-parameter likelihood, where the warm member stayed ahead, it was never used. By default (`training.member_combine_sampled: kept`) the average is saved but the loop samples the kept
+  member, which avoids the 1.9 times longer iterations that sampling the average cost and kept most of the gain; with
+  `acquisition.audit` the audit works on that member, and a network it fine-tunes is the member, not the average; an audit
+  that only adds points (its posterior pilot) leaves the average. `training.member_settings` (opt-in) gives the
+  members from random weights settings of their own, cycled over them (a held learning rate, an input scale, the
+  weights kept, weight decay, or a warm start), for the pilot to choose between; `training.member_epochs_limit` caps a
+  member's epochs and `training.weight_decay` decays the Dense kernels of the boost phase's trainings. Replayed at exact
+  posterior draws, four such members found a 20-peak comb at 108 000 boost points that the run's own members found
+  only at 147 000, and lowered the error by 12% on a 44-parameter network truth, at 1.03-1.18 times a default
+  training for the slowest member. In branch runs of seven analytic and network-truth runs they resolved a 15-peak
+  comb six networks and a 20-peak comb more than ten networks earlier, at the same time per iteration; a run-wide
+  weight decay helped five of them and made one worse, so the recommended list has a decayed second warm member for
+  the pilot instead ([guide](docs/members.md), "Members with different settings"). On real likelihoods the list
+  found no structure earlier and gave at most about 10% at 1.3-1.7 times the time per iteration, so it stays opt-in.
+  `training.weight_decay` is 0.01 by default (1 December 2026) and decays the boost phase's warm-started trainings
+  only: one training per network with it had 0.87-0.97 of the undecayed error at equal true evaluations and time on
+  the CLOE 44-parameter LambdaCDM and LambdaCDM + m_nu runs and the 49-parameter Planck run, worth 15-20% of the boost
+  evaluations; `weight_decay: 0` restores the earlier behaviour.
+- **Which points.** `density_filter` selects posterior candidates by the density-deficit rule ([guide](docs/posterior_density_boost.md)).
+- **The audit in boost iterations.** `audit.chain` looks where the tempered chain's cooled walkers climb to, and `audit.posterior`
+  evaluates cooled walkers and fine-tunes when the network is too high there.
+
+## The analysis of a finished network
+
+- **True profiles.** `client.py profiles`, in one and two dimensions: a hybrid scan of the network and residual Newton on the true
+  objective, with budgets, journals and resume ([1D](docs/create_profiles.md), [2D](docs/create_profiles_2d.md), [methods](docs/hybrid_optimisers.md)).
+- **Back into the run.** `client.py augment` adds a profile's true evaluations to the training set, for a region the acquisition
+  does not reach ([guide](docs/augment_training.md)).
+- **Domain splitting.** `client.py combine` joins runs on adjacent boxes into one emulator ([guide](docs/combine.md)).
+- **Export.** `client.py export` writes a network as a TensorFlow SavedModel that loads without CLiENT ([guide](docs/export.md)).
+- **Derived parameters.** Recorded with all true evaluations; emulated, added to chains and profiled through `client.py derived`
+  and `derived-view` ([guide](docs/derived_parameters.md)). Finite values that mean nothing (σ8 = 2.8e50 where a model is
+  unstable) are left out of the emulator's training with a warning, `derived.outlier_threshold`; they stopped a run before.
+- **The evidence.** `client.py evidence`, with the BEST nested sampler, in the run's own prior convention ([guide](docs/evidence.md)).
+- **Modes.** `client.py modes` for any saved network.
+- **Another prior for a logarithm.** `--linear-prior NAME ...` in `hpc/analysis/report.py` and `true_check.py`: the posterior
+  of a saved network with a prior flat in 10^p for parameters p sampled flat in p, and its true check ([hpc](hpc/README.md)).
+- **Narrower ranges off the grid of a 2D profile.** `search_ranges: {name: [low, high]}` searches parameters that are not on the
+  grid only there, in the scan and the true stage, for a parameter with several separated maxima at fixed grid values
+  ([2D](docs/create_profiles_2d.md)). A node is then the profile over that range.
+- **Scan walkers started from training points.** `hybrid_training_starts: n` starts `n` of each node's walkers from the best
+  training points near the node instead of the network's best point, for a profile with a branch the scan's steps do not reach
+  ([guide](docs/hybrid_optimisers.md)). Opt-in; measured on one network.
+
+## Running
+
+- **Safe continuation.** Phase records with hashes, a run lock, the objective identity, `--rewind`, call journals
+  ([guide](docs/run_recovery.md)).
+- **Real likelihoods on a cluster.** [`hpc/`](hpc/README.md): the launcher with an explicit training box, refused points (a training label switched on by the
+  run's own acquisitions, by default) and a call journal; the CLASS++ build a run asks for (`CLASSPP_GUARD_DIR`, `CLASSPP_BUILD_DIR`), and the CLiENT and CLASS++ commits recorded
+  in `logs/backend_<job>.json`; `CLIENT_HPC_DIR` for a site that keeps its runs and logs in a folder of its own; true checks and
+  corrected evidences; branches of a run at its boost start (`--at`) or inside the boosts (`--train-from`); true profiles, with
+  `make_config.py --hybrid-hops` and `--gtol` for the network scan.
+- **Strict settings.** Unknown keys and out-of-range values are refused.
+- **Smaller runs.** Networks are saved without the optimizer's state (two thirds of every file, never read);
+  `storage.training_sets: increments`, the default, writes only the rows each iteration added (a tenth of the bytes
+  of the training sets of the October–November 2026 runs; `cumulative` writes every set whole, as before); `python client.py index RUN` and `RUN/run.json` list what a run
+  holds per iteration; the true stages of a new profile study keep their nodes in one journal instead of a file per
+  node ([guide](docs/run_files.md)).
+
+## Deliberately not here
+
+Measured and left out: input whitening (18 to 45 times lower validation loss, and a worse credible metric: it reparameterises the
+target into radial form, exact only where one covariance describes the posterior everywhere), model transfer (its benefit was non-monotonic in
+iteration), and the Muon and K-FAC-preconditioned optimisers (10.6 times slower per epoch; the preconditioner recovered 11 to 55% of a
+harmful effect). The acquisition's own whitening and the whitened quadratic fit are core machinery and share only the word.
+
+Removed before this release because no real run asked for them: the audit's `ascent` and `jit_compile`, `sampling.adaptive`, the `dynamic` MPI
+schedule, the settings that only brought back earlier behaviour (`inject_window`, `batch_size`, `warm_start_preserve_function`, `warm_start_weights`,
+`--adopt-legacy`), and in true profiles `coarse_stride`, the Gaussian-process corrected stage, Py-BOBYQA and the keys that chose them.
