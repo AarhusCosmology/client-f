@@ -40,6 +40,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   ([guide](docs/boost.md)).
 - **What counts as a mode.** `mixing` decides by measured mixing in place of a fixed barrier; `mode_depth` leaves out modes far
   below the highest; `balance_floor` gives very light modes less than an equal share ([guide](docs/boost_modes_mixing.md)).
+- **The modes' evidences.** Each is bridged between the mode's chain and a Gaussian mixture fitted to the other half of the
+  chain's walkers, with its standard error, `log_evidence_error`. `bridge_split: ensembles` runs the chain as independent
+  ensembles and bridges half of them against the others, which removes a small low bias from the coupling of one
+  ensemble's walkers (about one error on a 44-parameter Euclid network) ([guide](docs/boost.md), "Weights").
 - **Where the network is believed.** `region` confines chains and searches to where verified boost points reach; `region_quantile`
   makes that reach robust against a far point ([guide](docs/boost_background_region.md)).
 - **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least

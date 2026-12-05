@@ -57,6 +57,7 @@ Detection and sampling operate on the network. A missed or severely underestimat
 | `mixing: 0.1` | Uses measured chain mixing to group candidate basins; the threshold is an explicit choice. |
 | `mode_depth` | Leaves out modes whose highest maximum lies this far below the highest mode's; `auto` is `temperature * ndim / 2`. |
 | `balance_floor` | Gives a mode lighter than the floor less than an equal share. |
+| `bridge_split: ensembles` | Runs each mode's chain as independent AIES ensembles (`bridge_ensembles`: 2 or 4, by default 4 where each keeps 2 ndim walkers) and bridges half of them against the other half, which removes the small low bias of the walker halving's ln Z. |
 | `background: quadratic` | Fits a fixed quadratic at the boost transition and cold-starts the residual network. |
 | `background_fit: least_squares` | Needs `background`. Fits that quadratic by least squares to the rows within `background_window` (16) times T ndim / 2 of the best, as the injection does, instead of one covariance and one scale. Exact on an exact Gaussian; on a near-Gaussian network truth 6–15% more accurate after 15 000 boost points, more with a narrow window. |
 | `region: 2.0` | Restricts exploration using genuinely evaluated boost clouds; this describes known modes, not exhaustive coverage. |

@@ -286,9 +286,10 @@ class Regions:
         return tf.gather(tf.constant(self.groups, tf.int32), nearest)
 
 
-def _ensemble(predict, lower, upper, n_walkers, regions=None):
+def _ensemble(predict, lower, upper, n_walkers, regions=None, groups=1):
     """An AIES sampler of predict (inside the box, and inside one region when `regions` is
-    given) whose temperature and region are set between runs: (sampler, beta, target)."""
+    given) whose temperature and region are set between runs: (sampler, beta, target).
+    groups: independent ensembles side by side (sampling/aies.py)."""
     import tensorflow as tf
 
     from sampling.base import build_sampler
@@ -303,7 +304,8 @@ def _ensemble(predict, lower, upper, n_walkers, regions=None):
             ok = ok & (regions.labels_tf(x) == target)
         return tf.where(ok, predict(x), -float("inf")) * beta
 
-    return build_sampler("aies", n_walkers, len(lower), log_prob), beta, target
+    return build_sampler("aies", n_walkers, len(lower), log_prob,
+                         **({} if groups == 1 else {"groups": groups})), beta, target
 
 
 def _ladder(hot, cold, ratio):
@@ -347,18 +349,49 @@ def _fill(cloud, n, lower, upper, accept, rng):
     return np.concatenate(out).astype(np.float32)
 
 
-def _halves(count, walkers, repeat, rng):
+def _ensemble_labels(walkers, groups):
+    """The group of every walker of an AIES sampler with `groups` independent ensembles (sampling/aies.py)."""
+    return (np.arange(walkers) % (walkers // 2)) // (walkers // (2 * groups))
+
+
+# The ways to split 2 or 4 ensembles into two halves of ensembles: each is used in both directions.
+ENSEMBLE_PAIRINGS = {2: [(0,)], 4: [(0, 1), (0, 2), (0, 3)]}
+# The correlation of a halving of ensembles with its mirror (mixture fitted to A and bridged with B,
+# and fitted to B and bridged with A), as a share of a halving's variance. They share no walker, so
+# the first-order error gives them none, but the second-order products of each fit's and each
+# sample's fluctuations correlate them: 0.14 +- 0.05 with 2 ensembles and 0.15 +- 0.05 with 4 over
+# 140 chains of two 44-parameter Gaussians (5 December 2026). Without it the error read 0.88 and 0.93
+# of the scatter between chains; with it 1.01 +- 0.06 for both.
+MIRROR_CORRELATION = 0.15
+
+
+def _halves(count, walkers, repeat, rng, split="walkers", ensembles=2):
     """Rows of a chain of `count` rows, (stored step, walker) as chain().reshape(-1, ndim) has
     them, in two halves that do not depend on each other: the walkers of a random half and the
     others, drawn afresh at every repeat; for one walker the first and the second half of its
-    steps, in turn."""
+    steps, in turn. split "time": the walkers of the random half over one half of the stored
+    steps and the others over the other half, the first half of the steps for the mixture at
+    even repeats and the second at odd ones. split "ensembles": the walkers of the independent
+    ensembles of an AIES sampler with groups=`ensembles` (2 or 4; sampling/aies.py) in two halves
+    of ensembles, one for the mixture and the other for the bridge, each way in turn; with 4,
+    the three ways of pairing them in turn (repeats 0-5: {0 1 | 2 3} both ways, {0 2 | 1 3}, ...)."""
     if walkers == 1:
         first, second = np.arange(count // 2), np.arange(count // 2, count)
         return (first, second) if repeat % 2 == 0 else (second, first)
+    if split == "ensembles":
+        pairings = ENSEMBLE_PAIRINGS[ensembles]
+        first = np.isin(_ensemble_labels(walkers, ensembles), pairings[(repeat // 2) % len(pairings)])
+        in_fit = np.tile(first if repeat % 2 == 0 else ~first, count // walkers)
+        return np.flatnonzero(in_fit), np.flatnonzero(~in_fit)
     chosen = np.zeros(walkers, bool)
     chosen[rng.permutation(walkers)[:walkers // 2]] = True
     in_fit = np.tile(chosen, count // walkers)
-    return np.flatnonzero(in_fit), np.flatnonzero(~in_fit)
+    if split == "walkers":
+        return np.flatnonzero(in_fit), np.flatnonzero(~in_fit)
+    early = np.arange(count) < (count // walkers // 2) * walkers
+    if repeat % 2:
+        early = ~early
+    return np.flatnonzero(in_fit & early), np.flatnonzero(~in_fit & ~early)
 
 
 ERROR_TIME_BLOCKS = 20     # clusters of one walker's rows for the error: consecutive blocks
@@ -393,7 +426,7 @@ def _bridge_error_terms(l1, l2, r, s1, s2, clusters, count):
 
 
 def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=20000, widen=1.3,
-                        repeats=3, walkers=None, return_error=False):
+                        repeats=3, walkers=None, return_error=False, split="walkers", ensembles=2):
     """log of the integral of exp(values) over the region `inside`, from samples x of
     exp(values) there (f = values(x)): bridge sampling (Meng and Wong) against a Gaussian
     mixture fitted to one half of the samples, widened, and cut to the region, with n samples
@@ -428,28 +461,55 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
     rows: on two 44-parameter Euclid networks (512 walkers, 10 000 steps, an autocorrelation
     time of 675 steps) they gave ln Z 0.27 and 0.26 below halves by walker, halves by time and
     importance sampling (docs/boost.md, "Weights"). Without `walkers` the rows are taken to be
-    independent draws and halved at random, as before."""
+    independent draws and halved at random, as before.
+
+    Halves by walker are not quite independent either: the stretch move ties a walker to its
+    partners, and the empirical second moments of two random halves of an AIES chain's walkers
+    correlate by 0.024 +- 0.003 (44-parameter Gaussian, 512 walkers, 10 000 steps; the means not
+    at all). The mixture fitted to one half sits a little high at the other's samples, and the
+    estimate reads low by about two thirds of its error: 0.0035 +- 0.0005 in the box, 0.0038 +- 0.0006 for
+    a Gaussian the box cuts (4 December 2026). `split` chooses the halves of a chain of walkers:
+    "walkers" (the default) as above; "time", the fit's walkers over one half of the stored steps
+    and the others over the other half, which removes only half of the bias (the coupling lasts
+    long) and scatters 1.3 to 1.7 times more; "ensembles", for a chain of `ensembles` (2 or 4)
+    independent ensembles (an AIES sampler with groups=ensembles, sampling/aies.py), the mixture
+    fitted to half of them and bridged with the others, both ways and, for 4, all three pairings
+    in turn. Nothing couples those halves: no bias (-0.0003 +- 0.0005, +0.0007 +- 0.0008). A
+    halving and its mirror (fitted to A and bridged with B, and the reverse) share no walker but
+    correlate through the second-order products of fit and sample fluctuations; the error adds
+    MIRROR_CORRELATION (0.15) of their variances for each such pair, measured on two Gaussians."""
     from scipy.special import logsumexp
     from sklearn.mixture import GaussianMixture
 
     x, f = np.asarray(x, float), np.asarray(f, float)
     lower, width = np.asarray(lower, float), np.asarray(upper, float) - np.asarray(lower, float)
+    if split not in ("walkers", "time", "ensembles"):
+        raise ValueError(f"split must be 'walkers', 'time' or 'ensembles', not {split!r}")
     if walkers is None:
         n = min(n, len(x) // 2)
     else:
         walkers = int(walkers)
         if walkers < 1 or len(x) % walkers or len(x) < 2 * walkers:
             raise ValueError(f"{len(x)} samples are not a chain of {walkers} walkers of at least two stored steps each")
-        n = min(n, len(x) // 2 if walkers == 1 else walkers // 2 * (len(x) // walkers))
+        if split == "ensembles" and (ensembles not in ENSEMBLE_PAIRINGS or walkers % (2 * ensembles)):
+            raise ValueError(f"split='ensembles' needs 2 or 4 ensembles of equal halves ({ensembles} ensembles, "
+                             f"{walkers} walkers)")
+        if walkers == 1:
+            n = min(n, len(x) // 2)
+        elif split == "time":
+            steps = len(x) // walkers
+            n = min(n, walkers // 2 * (steps // 2))
+        else:
+            n = min(n, walkers // 2 * (len(x) // walkers))
     out, efficiency = [], []
     cluster = _error_clusters(len(x), walkers)
-    influence, draw_variance, used = np.zeros(cluster.max() + 1), 0.0, []
+    influence, draw_variance, used, own = np.zeros(cluster.max() + 1), 0.0, [], []
     for repeat in range(repeats):
         if walkers is None:
             order = rng.permutation(len(x))
             fit, use = order[:n], order[n:2 * n]
         else:
-            fit, use = _halves(len(x), walkers, repeat, rng)
+            fit, use = _halves(len(x), walkers, repeat, rng, split, ensembles)
             fit, use = rng.choice(fit, n, replace=False), rng.choice(use, n, replace=False)
         unit = lambda y: (y - lower) / width
         mixture = GaussianMixture(min(components, max(1, n // (20 * x.shape[1]))), covariance_type="full",
@@ -483,8 +543,10 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
             by_cluster, of_draws = _bridge_error_terms(l1, l2, r, s1, s2, cluster[use], len(influence))
             influence += by_cluster
             # and that of the share of the draws inside the region, which shifts r one for one
-            draw_variance += of_draws + (1.0 - accepted) / (accepted * len(keep))
+            of_draws += (1.0 - accepted) / (accepted * len(keep))
+            draw_variance += of_draws
             used.append(len(np.unique(cluster[use])))
+            own.append((float(np.sum(by_cluster ** 2)), of_draws))
     result = float(np.mean(out)), float(np.std(out, ddof=1)) if repeats > 1 else 0.0, float(np.mean(efficiency))
     if not return_error:
         return result
@@ -492,6 +554,16 @@ def bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=2
     # chain), the draws independent. m / (m - 1) for the mean taken out of every halving.
     m = float(np.mean(used))
     chain_variance = m / max(m - 1.0, 1.0) * np.sum((influence / repeats) ** 2)
+    if split == "ensembles" and walkers is not None and walkers > 1:
+        # each halving's own variance, and MIRROR_CORRELATION of it for every pair of mirrors:
+        # the same pairing of the ensembles, the other way round
+        own_variance = [m / max(m - 1.0, 1.0) * squares + draws for squares, draws in own]
+        pairings = len(ENSEMBLE_PAIRINGS[ensembles])
+        for i in range(repeats):
+            for j in range(i + 1, repeats):
+                if (i // 2) % pairings == (j // 2) % pairings and (i - j) % 2:
+                    chain_variance += (2.0 * MIRROR_CORRELATION * np.sqrt(own_variance[i] * own_variance[j])
+                                       / repeats ** 2)
     return result + (float(np.sqrt(chain_variance + draw_variance / repeats ** 2)),)
 
 
@@ -611,7 +683,8 @@ def cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool
 
 def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0, min_share=0.02,
                     walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print,
-                    mixing=None, candidate_barrier=1.0, mode_depth=None):
+                    mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split="walkers",
+                    bridge_ensembles=None):
     """The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
 
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
@@ -632,11 +705,25 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     boost of a branch, searched over the whole box, found a "mode" 1030 below the posterior's,
     in a corner where the likelihood refuses every point, and spent half the boost there.
     "auto": temperature * ndim / 2, the depth of the tempered chain's own reach (84 for the
-    axion run's 24 parameters at T = 7)."""
+    axion run's 24 parameters at T = 7).
+
+    bridge_split: how each mode's chain is halved for its bridge estimate (bridge_log_evidence's
+    split). "walkers" (the default, 3 halvings) as until now; "time" with 4 halvings; "ensembles"
+    on a chain of `bridge_ensembles` (2 or 4) independent ensembles (an AIES sampler with
+    groups=...), with 4 halvings for 2 and 6 for 4; None: 4 where each ensemble keeps at least
+    2 ndim walkers, else 2 (acquisition.boost.bridge_split, bridge_ensembles)."""
     from scipy.special import logsumexp
 
+    if bridge_split not in ("walkers", "time", "ensembles"):
+        raise ValueError(f"bridge_split must be 'walkers', 'time' or 'ensembles', not {bridge_split!r}")
     rng = np.random.default_rng(seed)
     lower, upper = np.asarray(lower, float), np.asarray(upper, float)
+    if bridge_split != "ensembles":
+        bridge_ensembles = 1
+    elif bridge_ensembles is None:
+        bridge_ensembles = 4 if walkers // 4 >= 2 * len(lower) else 2
+    elif isinstance(bridge_ensembles, bool) or bridge_ensembles not in ENSEMBLE_PAIRINGS:
+        raise ValueError(f"bridge_ensembles must be 2, 4 or None, not {bridge_ensembles!r}")
     if isinstance(mode_depth, str):
         if mode_depth != "auto":
             raise ValueError(f"mode_depth must be a number, 'auto' or None, not {mode_depth!r}")
@@ -688,9 +775,12 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         + (f"; {dropped} walkers in smaller groups left out" if dropped else "")
         + (f"; {len(deep)} mode{'s' if len(deep) > 1 else ''} of {sum(d['walkers'] for d in deep)} walkers left out, "
            f"whose highest maximum lies {depths} "
-           f"below the highest mode's (acquisition.boost.mode_depth {mode_depth:g})" if deep else ""))
+           f"below the highest mode's (acquisition.boost.mode_depth {mode_depth:g})" if deep else "")
+        + (f"; each mode's chain in {bridge_ensembles} independent ensembles for the bridge"
+           if bridge_split == "ensembles" else "; the bridge halves by time" if bridge_split == "time" else ""))
     regions = Regions(clouds, lower, upper, groups) if count > 1 else None
-    sampler, beta, target = _ensemble(predict, lower, upper, walkers, regions)
+    sampler, beta, target = _ensemble(predict, lower, upper, walkers, regions,
+                                      groups=bridge_ensembles)
     modes = []
     for k in range(count):
         cloud = at_one[labels == k]
@@ -705,7 +795,10 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         x = chain.reshape(-1, len(lower))
         f = np.array(sampler.log_prob(), float).reshape(-1)
         log_z, spread, efficiency, error = mode_log_evidence(k, x, f, values, inside, lower, upper, components, rng,
-                                                             walkers=chain.shape[1], return_error=True)
+                                                             walkers=chain.shape[1], return_error=True,
+                                                             split=bridge_split, ensembles=bridge_ensembles,
+                                                             repeats={"walkers": 3, "time": 4}.get(
+                                                                 bridge_split, {2: 4, 4: 6}.get(bridge_ensembles)))
         peak = peaks[labels == k][np.argmax(values(peaks[labels == k]))]
         modes.append(dict(x=x, f=f, log_evidence=log_z, log_evidence_spread=spread, log_evidence_error=error,
                           efficiency=efficiency,
@@ -726,4 +819,6 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
                        walkers=int(walkers), barrier=float(barrier),
                        **({} if test is None else {"mixing": test}),
-                       **({} if mode_depth is None else {"mode_depth": float(mode_depth), "deep_modes": deep}))
+                       **({} if mode_depth is None else {"mode_depth": float(mode_depth), "deep_modes": deep}),
+                       **({} if bridge_split == "walkers" else {"bridge_split": bridge_split,
+                                                               "bridge_ensembles": int(bridge_ensembles)}))

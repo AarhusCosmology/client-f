@@ -532,7 +532,8 @@ acquisition:
                            # measured mixing, docs/boost_modes_mixing.md), candidate_barrier 1;
                            # density_filter false, pool_factor 20; background, region,
                            # region_quantile, train_domain, mode_depth, balance_floor and boosts
-                           # all null
+                           # all null; bridge_split walkers (ensembles: each mode's chain in
+                           # independent ensembles for its ln Z), bridge_ensembles null
   # audit: {}              # Opt-in: true evaluations at the network's own maxima after every
                            # training (docs/audit_optima.md). Keys and defaults: tau 10,
                            # fraction 0.1 (of n_append, per iteration), rounds 5, k 0 (0: fraction *

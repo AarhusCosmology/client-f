@@ -65,7 +65,8 @@ def main():
     else: raise AssertionError('Drift threshold must remain required')
     boost=configs.BoostConfig.from_dict({'n':1000,'start_iteration':15})
     assert boost.boosts is None and boost.density_filter is False
-    assert all(getattr(boost,k) is None for k in ('background','region','mixing','region_quantile','train_domain','mode_depth','balance_floor'))
+    assert all(getattr(boost,k) is None for k in ('background','region','mixing','region_quantile','train_domain','mode_depth','balance_floor','bridge_ensembles'))
+    assert boost.bridge_split=='walkers'
     for name in ('recommended_near_gaussian','recommended_non_gaussian'):
         recommended=configs.Config.from_dict(__import__('yaml').safe_load((ROOT/'input'/(name+'.yaml')).read_text()))
         assert recommended.acquisition.boost.density_filter and recommended.training.lr_schedule=='plateau',name

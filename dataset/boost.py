@@ -90,7 +90,9 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
         steps=config.steps, components=config.components, seed=seed, log=log,
         **({} if getattr(config, "mixing", None) is None else
            {"mixing": config.mixing, "candidate_barrier": config.candidate_barrier}),
-        **({} if getattr(config, "mode_depth", None) is None else {"mode_depth": config.mode_depth}))
+        **({} if getattr(config, "mode_depth", None) is None else {"mode_depth": config.mode_depth}),
+        **({} if getattr(config, "bridge_split", "walkers") == "walkers" else
+           {"bridge_split": config.bridge_split, "bridge_ensembles": config.bridge_ensembles}))
     points, predicted, label = [], [], []
     selection = None
     floor = getattr(config, "balance_floor", None)

@@ -23,10 +23,10 @@ class BaseSampler(ABC):
         pass
 
 
-def build_sampler(name, n_walkers, ndim, log_prob_fn):
+def build_sampler(name, n_walkers, ndim, log_prob_fn, **options):
     if name == "aies":
         from .aies import AIESampler
         return AIESampler(
-            n_walkers=n_walkers, ndim=ndim, log_prob_fn=log_prob_fn
+            n_walkers=n_walkers, ndim=ndim, log_prob_fn=log_prob_fn, **options
         )
     raise ValueError(f"Unknown sampler name: {name}. Available samplers: ['aies']")

@@ -255,6 +255,18 @@ class BoostConfig:
     # with 0.1 they would have had 13% and 11% of an equal share. null: every mode the same
     # share.
     balance_floor: float | None = None
+    # Opt-in. "ensembles": each mode's chain runs as independent AIES ensembles (a walker's
+    # partners from its own ensemble only, the same number of network calls), and its bridge
+    # ln Z fits the mixture to half of the ensembles and bridges with the others, each way in
+    # turn (sampling/modes.py). The walkers of one AIES chain are coupled through the stretch
+    # move, so a mixture fitted to a random half of them sits a little high at the other half's
+    # samples and the estimate reads low: by 0.0035 on 44-parameter Gaussians, by 0.007-0.009
+    # (about its error) on network 14 of the Euclid CLOE LCDM run; with ensembles no bias
+    # (5 December 2026, docs/boost.md "Weights"). "walkers": random halves of the walkers.
+    bridge_split: str = "walkers"
+    # With bridge_split: ensembles, 2 or 4 ensembles; null: 4 where each keeps at least 2 * ndim
+    # of the boost's walkers (512 walkers: up to 64 parameters), else 2.
+    bridge_ensembles: int | None = None
     # Opt-in: the run ends once this many boosts have been acquired and the network trained on
     # them has been sampled. For a run that hands over to its boosts by itself
     # (convergence.metric: tempered_batch_scatter), whose length is not known beforehand.
@@ -305,6 +317,13 @@ class BoostConfig:
         floor = d.get("balance_floor")
         if floor is not None and (isinstance(floor, (bool, str)) or not 0 < float(floor) <= 1):
             raise ValueError("acquisition.boost.balance_floor must be a number in (0, 1] or absent")
+        if d.get("bridge_split", "walkers") not in ("walkers", "ensembles"):
+            raise ValueError("acquisition.boost.bridge_split must be 'walkers' or 'ensembles'")
+        if d.get("bridge_ensembles") is not None:
+            if isinstance(d["bridge_ensembles"], bool) or d["bridge_ensembles"] not in (2, 4):
+                raise ValueError("acquisition.boost.bridge_ensembles must be 2, 4 or absent")
+            if d.get("bridge_split", "walkers") != "ensembles":
+                raise ValueError("acquisition.boost.bridge_ensembles needs acquisition.boost.bridge_split: ensembles")
         if d.get("boosts") is not None and (isinstance(d["boosts"], bool) or int(d["boosts"]) < 1):
             raise ValueError("acquisition.boost.boosts must be an integer of at least 1 or absent")
         special = {"background": lambda v: v, "background_fit": lambda v: v, "region": lambda v: None if v is None else float(v),
@@ -313,6 +332,7 @@ class BoostConfig:
                    "mode_depth": lambda v: None if v is None else v if v == "auto" else float(v),
                    "mixing": lambda v: None if v is None else float(v),
                    "balance_floor": lambda v: None if v is None else float(v),
+                   "bridge_split": lambda v: v, "bridge_ensembles": lambda v: None if v is None else int(v),
                    "boosts": lambda v: None if v is None else int(v)}
         out = cls(**{k: (special[k](v) if k in special else bool(v) if kinds[k] in (bool, "bool") else
                         float(v) if kinds[k] in (float, "float") else int(v)) for k, v in d.items()})

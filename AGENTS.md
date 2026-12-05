@@ -118,6 +118,15 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
   the spread went from 0.0009 to 0.027 where the chains' ln Z scatter by 0.0105 (the error: 0.0093
   to 0.0103). Keep the error free of random numbers, so that asking for it changes neither the
   estimate nor the random stream after it (`tests/test_bridge_error.py`).
+* The walkers of one AIES chain are coupled through the stretch move (their halves' second
+  moments correlate), so a mixture fitted to half of them reads ln Z a little low (0.0035 on
+  44-parameter Gaussians, about one error on CLOE network 14). `bridge_split: ensembles`
+  (`acquisition.boost`, `posterior_modes`) runs each mode's chain as 2 or 4 independent ensembles
+  (`AIESampler(groups=)`: a walker's partners from its own ensemble only) and bridges half of
+  them against the others, each way in turn; no bias. A halving and its mirror there correlate
+  at second order, which the delta method leaves out: the error adds `MIRROR_CORRELATION` (0.15,
+  measured) of their variances. With the default (walkers, groups=1) the sampler, estimate,
+  error and random stream are those of before (`tests/test_bridge_coupling.py`).
 * The corrected weights are only as good as the effective number of points behind them. Keep
   that number in the log and the report. A point the likelihood refused (a -inf return, or
   the run's refused value) has weight zero and stays in the denominator of its mode's mean,

@@ -407,6 +407,31 @@ the bias itself. The boost does both of the last two in one step.
    chain's covariance (80 chains each, the same settings), one cut by the box (P(box) = 0.77) and
    one narrowed to lie inside it, the error was 0.95 and 1.01 of the scatter (0.0064 against
    0.0067, 0.0056 against 0.0055), and the spread 1.33 and 1.54.
+
+   Halves by walker are not quite independent either (4-5 December 2026). The stretch move ties a
+   walker to its partners: over the boost's chains of the 44-parameter Gaussian (150 chains), the
+   empirical second moments of two random halves of the walkers correlate by 0.024 ± 0.003, of
+   independent chains by 0.002 ± 0.003; the means not at all. The mixture fitted to one half then
+   sits a little high at the other's samples, and Zhat_k comes out low: by 0.0035 ± 0.0005 on the
+   Gaussian inside the box (120 chains) and 0.0038 ± 0.0006 on the one the box cuts (80), against
+   iid draws bridged with the same mixture by 0.0026 ± 0.0007; on network 14 by 0.007-0.009 ± 0.003,
+   about its error, the autocorrelation there being longer and the mixture poorer. Run each mode's
+   chain as independent ensembles instead (`posterior_modes(..., bridge_split="ensembles")`: an AIES
+   sampler with `groups=2`, whose walkers draw their partners in their own group only, the same
+   number of network calls) and fit the mixture to half of them: no bias (−0.0003 ± 0.0005 and
+   +0.0007 ± 0.0008), and the scatter of the boost's halving inside the box (0.0055 against 0.0056)
+   and on network 14 (0.0105 against 0.0106); 0.0075 against 0.0056 on the Gaussian the box cuts,
+   0.0062 with four ensembles (`bridge_ensembles=4`). Halving the steps as well as the walkers
+   (`bridge_split="time"`) removes only half of the bias, the coupling lasting long, and scatters
+   1.3 to 1.7 times more. With ensembles a halving and its mirror (fit to A and bridged with B,
+   fit to B and bridged with A) share no walker, so the delta method gives them no covariance, but
+   the second-order products of fit and sample fluctuations correlate them by 0.14 ± 0.05 (two
+   ensembles) and 0.15 ± 0.05 (four) of a halving's variance (140 chains of the two Gaussians).
+   `log_evidence_error` adds 0.15 of it for every pair of mirrors (`MIRROR_CORRELATION` in
+   sampling/modes.py), which raises the error by about 12% with two ensembles and 6% with four:
+   the scatter over the error is then 1.01 ± 0.06 for both, against 1.13 and 1.07 without, and
+   0.95 ± 0.04 for the walker halving (340 chains). `acquisition.boost.bridge_split: ensembles`
+   switches it on; the walker halving stays the default.
    Then (1) with the boost's true values gives the corrected weights, and the effective number
    of points behind each mean, (sum w)^2 / sum w^2 with w = exp(D).
 
@@ -544,6 +569,8 @@ never applied to a boost.
 | `candidate_barrier` | 1.0 | with `mixing`: log-units; maxima joined by a path that dips less are one basin without a test |
 | `mode_depth` | null | opt-in, log-units or `auto` (T * ndim / 2, T = `sampling.temperature`): a mode whose highest maximum lies more than this below the highest mode's is left out before its chain is run (below) |
 | `balance_floor` | null | opt-in, a weight in (0, 1]: a mode lighter than this gets its equal share times its weight over the floor; heavier modes share equally, as without it (below) |
+| `bridge_split` | `walkers` | opt-in `ensembles`: each mode's chain runs as independent AIES ensembles (the same network calls), and its bridge ln Z fits the mixture to half of them and bridges with the others; no bias from the walkers' coupling, which makes the walker halving read low by about one error on CLOE network 14 ("Weights", above) |
+| `bridge_ensembles` | null | with `bridge_split: ensembles`, 2 or 4; null: 4 where each ensemble keeps at least 2 ndim of the `walkers` (up to 64 parameters with 512), else 2 |
 
 `mode_depth`. Every mode gets the same number of points whatever its weight,
 so a "mode" far down in the tail costs as much as the posterior. The first boost of a branch of

@@ -8,15 +8,25 @@ from .base import BaseSampler
 class AIESampler(BaseSampler):
     """
     Affine-invariant ensemble sampler (Goodman & Weare 2010) in TensorFlow
+
+    groups > 1 runs that many independent ensembles side by side: a walker's partner is drawn
+    from its own group of the complementary half only. Walker w belongs to group
+    (w % (n_walkers // 2)) // (n_walkers // (2 * groups)), so each group has the same number of
+    walkers in both halves. Two groups give two chains that share no noise, which a bridge
+    estimate needs (sampling/modes.py, split="ensembles"); one group is the usual sampler.
     """
 
-    def __init__(self, n_walkers, ndim, log_prob_fn, a=2.0):
+    def __init__(self, n_walkers, ndim, log_prob_fn, a=2.0, groups=1):
         if (isinstance(ndim, bool) or not isinstance(ndim, (int, np.integer)) or ndim < 1
                 or isinstance(n_walkers, bool) or not isinstance(n_walkers, (int, np.integer))
                 or n_walkers < 2 * ndim or not np.isfinite(a) or a <= 1):
             raise ValueError("AIES needs ndim >= 1, at least 2*ndim walkers, and finite a > 1")
         if n_walkers % 2 != 0:
             raise ValueError("Number of walkers must be even.")
+        if (isinstance(groups, bool) or not isinstance(groups, (int, np.integer)) or groups < 1
+                or (n_walkers // 2) % groups or n_walkers // groups < 2 * ndim):
+            raise ValueError("groups must divide n_walkers / 2 and leave at least 2*ndim walkers in each group")
+        self.groups = int(groups)
         self.n_walkers = n_walkers
         self.ndim = ndim
         self.log_prob_fn = log_prob_fn
@@ -24,6 +34,9 @@ class AIESampler(BaseSampler):
 
         # Precompute constants used at every step to avoid repeated Python/Tensor allocations.
         self._half = n_walkers // 2
+        self._group_size = self._half // self.groups
+        self._partner_offset = tf.constant(
+            np.arange(self._half) // self._group_size * self._group_size, dtype=tf.int32)
         self._ndim_m1 = tf.constant(ndim - 1, dtype=tf.float32)
         sqrt_a = float(a**0.5)
 
@@ -67,9 +80,14 @@ class AIESampler(BaseSampler):
         # z = (u * (√a - 1/√a) + 1/√a)², where u ~ U(0, 1)
         u = tf.random.uniform((self._half,), dtype=tf.float32)
         z = tf.square(u * self._z_range + self._z_offset)
-        partner_indices = tf.random.uniform(
-            (self._half,), maxval=self._half, dtype=tf.int32
-        )
+        if self.groups == 1:
+            partner_indices = tf.random.uniform(
+                (self._half,), maxval=self._half, dtype=tf.int32
+            )
+        else:
+            partner_indices = self._partner_offset + tf.random.uniform(
+                (self._half,), maxval=self._group_size, dtype=tf.int32
+            )
         partner_positions = tf.gather(partner_pool, partner_indices)
         proposals = partner_positions + tf.expand_dims(z, axis=1) * (
             active_positions - partner_positions
