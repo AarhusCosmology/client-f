@@ -92,7 +92,9 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   evaluations; `weight_decay: 0` restores the earlier behaviour.
 - **Which points.** `density_filter` selects posterior candidates by the density-deficit rule ([guide](docs/posterior_density_boost.md)).
 - **The audit in boost iterations.** `audit.chain` looks where the tempered chain's cooled walkers climb to, and `audit.posterior`
-  evaluates cooled walkers and fine-tunes when the network is too high there.
+  evaluates cooled walkers and fine-tunes when the network is too high there. With `audit.chain`, the final check after a
+  settling fine-tune looks with the chain as well as the climbs (6 December 2026): on a 40-parameter network the climbs
+  alone reported clear with +5.9 and the boost's chain then found a summit 19.7 above the best true value.
 
 ## The analysis of a finished network
 

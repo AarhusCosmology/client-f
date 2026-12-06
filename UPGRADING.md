@@ -46,6 +46,11 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   of its modes' bridge evidences) and ln Z with the true values at the boost's points, with errors, `approximate: true`
   for density-filtered points ([guide](docs/boost.md), "The evidence"). Nothing else in the file changes; the corrected
   mode weights of a filtered boost stay withheld.
+- With `acquisition.audit.chain` (opt-in), an audit that ran a settling fine-tune checks the settled weights with the
+  chain search as well as the climbs (6 December 2026; [guide](docs/audit_optima.md), "The chain search"). Its `clear`
+  and `highest_excess` can then say not clear where the climbs alone said clear, and `final_search` gains
+  `chain_summits` and `weights_digest`. It makes no true call, and the boost's sampling takes that look's chain. Every
+  settled audit's `final_search`, with the chain search or without, now says `stage: settled`.
 
 ## What is refused now
 

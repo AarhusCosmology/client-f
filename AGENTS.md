@@ -578,7 +578,10 @@ acquisition chain runs; read [docs/audit_optima.md](docs/audit_optima.md). Keep 
   `find_maxima`, which loses narrow ones; the chain rounds have an allowance of their own;
   the best round is chosen among rounds of the same kind of search (compared with the
   climbs' rounds the deeper look lost and the fine-tunes were undone); the sampling step
-  reuses the chain only when `weights_digest` says the network is the one it sampled.
+  reuses the chain only when `weights_digest` says the network is the one it sampled;
+  after a settling fine-tune the final check (`final_search`, `stage: settled`) looks with
+  the chain as well as the climbs, at no true call, so that `clear` describes the weights
+  the boost samples.
   `tests/mpi_audit_chain_smoke.py` runs it in the loop on two ranks. Measured on one real
   two-mode run after the fact and on small analytic ones; do not make it a default on that.
 * `posterior` (opt-in, with `chain`; "The posterior pilot" in the doc) evaluates cooled T = 1

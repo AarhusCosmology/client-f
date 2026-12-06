@@ -432,6 +432,43 @@ class ChainSearch(unittest.TestCase):
         self.assertAlmostEqual(float(model.bump.numpy()), -1.0e4)          # the fine-tune stands
         self.assertFalse(any("the network of round 0 is kept" in line for line in log))
 
+    def test_after_settling_the_final_check_looks_with_the_chain_too(self):
+        # The round's fine-tune removes the needle but spoils the fit near the best; the settling
+        # fine-tune mends the fit and regrows the needle, which no climb reaches. The final check
+        # on the settled weights is the climbs and the chain: not clear, at no true call (a
+        # 40-parameter network, 6 December 2026: climbs alone +5.9, the boost's chain +19.7).
+        class Shifted(Needle):
+            def __init__(self):
+                super().__init__()
+                self.shift = self.add_weight(shape=(), initializer=tf.keras.initializers.Constant(1.0), trainable=False)
+
+            def call(self, x, training=False):
+                return super().call(x, training) + self.shift
+
+        def remove(network):
+            network.needle.assign(-100.0)
+            network.shift.assign(3.0)              # fit near the best 1 -> 3: settling follows
+
+        def settle(network):
+            network.needle.assign(30.0)
+            network.shift.assign(1.1)              # fit 1.1, within 1.2 of what it was: one settling fine-tune
+
+        config = AuditConfig(tau=10.0, k=1, rounds=2, epochs=1, starts=64, steps=300, fit_window=50.0)
+        calls = []
+        report, evaluated, _ = self.audit(Shifted(), config, tunes=[remove, settle], peaks=self.chain(calls))
+        self.assertEqual([r["search"] for r in report["rounds"]], ["chain", "chain"])
+        self.assertEqual(report["rounds"][-1]["flagged"], 0)                # the rounds ended clear
+        self.assertEqual(report["settling_rounds"], 1)
+        final = report["final_search"]
+        self.assertEqual((final["stage"], final["chain_summits"]), ("settled", 50))
+        self.assertGreater(final["highest_excess"], 25.0)                   # the needle, which only the chain sees
+        self.assertEqual((report["clear"], final["distinct_above_tau"], report["true_calls"], len(calls)),
+                         (False, 1, 1, 3))
+        # without the chain search the final check is the climbs', as it was
+        report, _, _ = self.audit(Shifted(), config, tunes=[remove, settle])
+        self.assertEqual(report["settling_rounds"], 0)                      # nothing evaluated, nothing to settle
+        self.assertTrue(report["clear"])
+
     def test_a_fingerprint_of_the_weights(self):
         model = Needle()
         model(np.zeros((1, 4), np.float32))

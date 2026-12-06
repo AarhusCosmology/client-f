@@ -147,9 +147,10 @@ network is trained and audited again (`run/storage.py`, [run_recovery.md](run_re
   fine-tunes without new points, at a third of the learning rate, run while the rms
   residual of the held-out points within `fit_window` of the best is more than 1.2 times
   its value before the audit. One that does not improve that fit is undone. The report
-  has both values. After settling, a full network-only search checks the final weights;
-  `final_search` records it and supplies the reported `clear` and `highest_excess`. This
-  costs no additional true evaluations. Maxima whose true evaluations failed still count
+  has both values. After settling, a full network-only search checks the final weights,
+  and with `chain: true` the chain search looks at them too (see "The chain search");
+  `final_search` records it (`stage: settled`) and supplies the reported `clear` and
+  `highest_excess`. This costs no additional true evaluations. Maxima whose true evaluations failed still count
   against `clear`.
 - **A failed evaluation** (not finite) cannot become a training point: the run drops such
   points everywhere. The maximum is set aside for the rest of that audit so the search does
@@ -186,7 +187,7 @@ The summits are taken where they are. The audit's own ascent takes steps of a fi
 returns where it ends: handed a summit 16 above the best true value it came back with 9.6,
 and it reports 13 to 15 for that summit when it finds it.
 
-Three rules follow from the search being a last look:
+Four rules follow from the search being a last look:
 
 - **Its rounds have an allowance of their own**, as large as the climbs' (`rounds` rounds,
   `k` evaluations each). It first sees a maximum when the climbs have nothing left, which
@@ -199,6 +200,17 @@ Three rules follow from the search being a last look:
   sampled (nothing was flagged, or nothing changed afterwards), the sampling step takes
   that chain: "Sampling: the chain of the audit's last look is this network's; it is not
   run again". The cooling is then done a second time by the boost.
+- **The settled network is looked at too.** A settling fine-tune (see "The fit is checked")
+  changes the weights after the last round's look, and the boost samples those weights. The
+  final check on them is the climbs and the chain search together (`final_search`: `stage:
+  settled`, `chain_summits`), at no true call; its chain is the one the sampling step then
+  takes. Nothing is evaluated: a summit it finds is reported (`clear: false`), as after the
+  posterior pilot's last fine-tune. Measured (6 December 2026) on a 40-parameter analytic
+  network (a failed training, its fit near the best four times its predecessor's): the chain
+  search found 45 maxima 20 to 39 above the best true value, 1600 to 5800 above the truth,
+  and after one fine-tune nothing above +0.3; a settling fine-tune followed, the climbs
+  alone then reported clear with +5.9, and the boost's chain found a summit 19.7 above the
+  best on those weights.
 
 Why it exists. A 16-parameter run with two modes (SINU on Planck and DESI, 13 October 2026)
 was branched to its boosts from a network that had only one of them. The first network

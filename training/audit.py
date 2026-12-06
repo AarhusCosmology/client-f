@@ -498,17 +498,34 @@ def audit_optima(model, inputs, targets, validation_split, lower, upper, evaluat
     final_search = None
     if settled:
         counts = {}
+        n_starts = config.starts or default_starts(ndim)
         maxima = find_maxima(
             model, lower, upper, all_x, all_y,
-            starts=config.starts or default_starts(ndim), steps=config.steps,
-            keep=max(50, k), seed=None if seed is None else seed + config.rounds + 1,
+            starts=n_starts, steps=config.steps,
+            keep=max(50, k) if peaks is None else 2 * n_starts + len(all_x),
+            seed=None if seed is None else seed + config.rounds + 1,
             counts=counts, project=project,
         )
         final_search = dict(
             highest_excess=maxima[0]["excess"],
             distinct_above_tau=int(np.count_nonzero(np.asarray(counts["excess"]) > config.tau)),
-            starts=counts["starts"],
+            starts=counts["starts"], stage="settled",
         )
+        if peaks is not None:
+            # With the chain search the settled weights are looked at as the rounds' were. The
+            # boost runs its chain on these weights, and the climbs alone miss what that chain
+            # reaches (a 40-parameter network, 6 December 2026: the climbs reported +5.9 after
+            # settling and the boost's chain found +19.7). No true call; the chain is the
+            # sampling step's when nothing changes the weights after it.
+            look()
+            merged = {}
+            top = summit_maxima(
+                model, np.concatenate([np.asarray([m["x"] for m in maxima]), seen["summits"]]),
+                lower, upper, all_x, all_y, keep=1, counts=merged)
+            final_search.update(
+                highest_excess=top[0]["excess"],
+                distinct_above_tau=int(np.count_nonzero(np.asarray(merged["excess"]) > config.tau)),
+                chain_summits=len(seen["summits"]), weights_digest=weights_digest(model))
     final_status = final_search if final_search is not None else kept
     def add(x, y, d):
         """Points of the pilot, trained on from its next fine-tune on, as the rounds' are."""
