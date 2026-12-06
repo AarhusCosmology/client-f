@@ -26,8 +26,14 @@ check, does not take as many points as the posterior. Without it every mode has 
 
 The description above is the default unfiltered path. Opt-in density filtering
 uses a balanced posterior reference and may accept fewer or unequal numbers per
-mode; those selected rows do not support the unweighted evidence correction.
-See docs/posterior_density_boost.md.
+mode; those selected rows do not support the unweighted correction of the mode
+weights. See docs/posterior_density_boost.md.
+
+The evidence (boost_evidence): ln Z of the network, the sum of its modes' bridge evidences,
+and ln Z with the true values, each mode's times the mean of exp(D) at its points. With the
+density filter the points are not posterior draws and that ln Z is marked approximate; on
+analytic likelihoods with an exact ln Z and on three Euclid networks against independent
+posterior samples it agreed with the exact correction (docs/boost.md, "The evidence").
 
 Files: RUN/boost/boost_it_N.csv (parameters, loglkl, the network's value, the mode) and
 boost_it_N.json (the report).
@@ -212,7 +218,108 @@ def boost_report(draw, truth, ignore=None, zero_density=None):
     return dict(modes=modes, n=int(len(truth)), failed=int(np.count_nonzero(unresolved)), refused=int(refused.sum()),
                 zero_density=int(zero_density.sum()),
                 evidence_correction_valid=correction_valid, correction_withheld_reason=reason, selection=draw.get("selection"),
-                error=held_out_error(draw["predicted"], truth, ignore=ignore))
+                error=held_out_error(draw["predicted"], truth, ignore=ignore),
+                evidence=boost_evidence(draw, truth, refused, unresolved))
+
+
+# Below this fraction of effective points (Kish) in a mode that carries the evidence, the
+# corrected ln Z is not `reliable`: the mean of exp(D) rests on the few points where the network
+# is lowest against the truth, and it reads low with an error that is too small. Measured on the
+# twisted Gaussians (6 December 2026): 101 boosts with at least half their points effective were
+# all within 0.015 of the exact ln Z; the two below, 2% and 13% effective (network scatter at
+# the points 0.94 and 0.79), read 0.54 and 0.20 low, three times their error.
+EFFECTIVE_FLOOR = 0.5
+
+
+def boost_evidence(draw, truth, refused, unresolved):
+    """ln Z of the boost's network and ln Z with the true values at the boost's points.
+
+    The network's: ln sum_k Z_k over the modes' bridge evidences, with the error of the sum
+    from the modes' `log_evidence_error`. With the true values: Z = sum_k Z_k <exp(D)>_k, D =
+    true minus network at mode k's points, the mean over all of them, a refused point (the
+    refused value, a marked -inf) with weight zero, as for the corrected weights. Its error
+    adds each mode's bridge error and the standard error of ln <exp(D)>_k (delta method) in
+    quadrature, weighted by the corrected shares.
+
+    Unfiltered points are posterior draws of the network and the identity is exact. Filtered
+    points (acquisition.boost.density_filter) are not, and lean towards where the training set
+    is thin: the value is then `approximate`. Measured (6 December 2026): on twisted Gaussians
+    of 10 to 40 parameters with an exact ln Z, the filtered correction left 0.001-0.005 of the
+    exact ln Z from the second boost on (0.002-0.05 without it); on three 44-parameter Euclid
+    networks it agreed with the same correction at independent posterior samples to within
+    0.01 from the fifth boost on.
+
+    `effective_fraction` is the smallest fraction of effective points over the modes that carry
+    at least 1% of the corrected evidence; below EFFECTIVE_FLOOR the value is not `reliable`.
+
+    Withheld (`withheld` gives the reason) when a point has no value (NaN, +inf, an unmarked
+    -inf), a mode has no point, or every point of every mode was refused."""
+    from scipy.special import logsumexp
+
+    filtered = not draw.get("evidence_correction_valid", True)
+    modes = draw["modes"]
+    out = dict(points="density filter" if filtered else "posterior draws", approximate=filtered)
+    values = [m.get("log_evidence") for m in modes]
+    if not modes or any(v is None or not np.isfinite(v) for v in values):
+        return dict(out, network=None, corrected=None, withheld="a mode without a finite bridge evidence")
+    values = np.array(values, float)
+    errors = [m.get("log_evidence_error") for m in modes]
+    errors = None if any(e is None for e in errors) else np.array(errors, float)
+    network = float(logsumexp(values))
+    shares = np.exp(values - network)
+    out["network"] = dict(log_evidence=network,
+                          error=None if errors is None else float(np.sqrt(np.sum((shares * errors) ** 2))))
+    label = np.asarray(draw["label"])
+    reason = ("objective returns without a value (NaN or +inf)" if unresolved.any() else
+              "one or more modes have no points" if any(not np.any(label == k) for k in range(len(modes))) else None)
+    if reason is not None:
+        return dict(out, corrected=None, withheld=reason)
+    log_mean, standard, effective = [], [], []
+    for k in range(len(modes)):
+        rows = label == k
+        ok = rows & np.isfinite(truth) & ~refused
+        d = truth[ok] - np.asarray(draw["predicted"], float)[ok]
+        n = int(rows.sum())
+        if not len(d):
+            log_mean.append(-np.inf)
+            standard.append(0.0)
+            effective.append(0.0)
+            continue
+        w = np.concatenate([np.exp(d - d.max()), np.zeros(n - len(d))])   # refused points: weight zero, counted
+        log_mean.append(float(d.max() + np.log(w.mean())))
+        standard.append(float(np.std(w, ddof=1) / w.mean() / np.sqrt(n)) if n > 1 else float("inf"))
+        effective.append(float(w.sum() ** 2 / np.sum(w ** 2) / n))
+    corrected_k = values + np.array(log_mean)
+    if not np.any(np.isfinite(corrected_k)):
+        return dict(out, corrected=None, withheld="every point of every mode was refused")
+    corrected = float(logsumexp(corrected_k))
+    weights = np.exp(corrected_k - corrected)
+    standard = np.array(standard)
+    correction_error = float(np.sqrt(np.sum((weights * standard) ** 2)))
+    fraction = float(min(f for f, c in zip(effective, weights) if c >= 0.01))
+    out["corrected"] = dict(
+        log_evidence=corrected, correction=corrected - network, correction_error=correction_error,
+        error=None if errors is None else float(np.sqrt(np.sum(weights ** 2 * (errors ** 2 + standard ** 2)))),
+        effective_fraction=fraction, reliable=fraction >= EFFECTIVE_FLOOR)
+    out["withheld"] = None
+    return out
+
+
+def evidence_line(evidence):
+    """The boost's line of the log on its evidence."""
+    net = evidence.get("network")
+    if net is None:
+        return f"ln Z: not known ({evidence['withheld']})"
+    pm = lambda e: "" if e is None else f" +- {e:.4f}"
+    line = f"ln Z of the network {net['log_evidence']:.4f}{pm(net['error'])}"
+    c = evidence.get("corrected")
+    if c is None:
+        return line + f"; with the true values withheld ({evidence['withheld']})"
+    return (line + f"; with the true values at the boost points {c['log_evidence']:.4f}{pm(c['error'])} (correction "
+            f"{c['correction']:+.4f} +- {c['correction_error']:.4f})"
+            + ("" if c["reliable"] else f"; NOT RELIABLE, only {100 * c['effective_fraction']:.0f}% effective points: the "
+               "correction rests on a few of them, reads low and its error is too small")
+            + ("; approximate, the points are density-filtered, not posterior draws" if evidence["approximate"] else ""))
 
 
 def mode_line(k, m, report):
@@ -281,6 +388,7 @@ def finish_boost(directory, iteration, names, draw, inputs, targets, log=print, 
     report = boost_report(draw, truth, ignore=ignore, zero_density=np.isneginf(truth))
     for k, m in enumerate(report["modes"]):
         log("   " + mode_line(k, m, report))
+    log("   " + evidence_line(report["evidence"]))
     directory.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame(recorded, columns=list(names))
     frame["loglkl"] = truth

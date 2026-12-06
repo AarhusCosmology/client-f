@@ -91,7 +91,12 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
   of a boost must still stop the run.
   By default points bypass the density filter. Opt-in `density_filter: true` uses a
   balanced T=1 density target and may underfill; see [docs/posterior_density_boost.md](docs/posterior_density_boost.md).
-  Filtered rows must never receive the unweighted evidence correction.
+  Filtered rows must never receive the unweighted correction of the mode weights
+  (`corrected_weight`, `log_mean_exp`, `evidence_correction_valid`). The boost's ln Z with the
+  true values (`evidence` in the report, `boost_evidence`) is given for filtered rows too, as
+  `approximate: true`: measured against exact ln Z on analytic likelihoods and against
+  independent posterior samples on Euclid networks (docs/boost.md, "The evidence"). Never drop
+  that flag or present the filtered value as exact.
 * For the default unfiltered boost, the same number from every mode, whatever the weights. Each mode's mean of exp(true minus
   network) must be known equally well, and the mode the network under-rates is the one a
   proportional split would starve.
@@ -173,8 +178,8 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
 * The pooled error of a boost (`error` in its report, the two log lines after the modes) is a
   measurement of the network at points it had not seen, printed for every boost, filtered or
   not. It decides nothing: the number of boosts is the user's, and the loop's convergence
-  test must not be applied to boost iterations. It is not the evidence correction, which
-  stays withheld for filtered rows.
+  test must not be applied to boost iterations. It is not the evidence correction of the
+  mode weights, which stays withheld for filtered rows.
 
 ## Before changing `run/combine.py` (domain splitting)
 

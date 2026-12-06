@@ -246,7 +246,8 @@ Set `density_filter: true` and optionally `pool_factor: 20` in the boost block t
 filter against a balanced T=1 mode mixture using all existing genuine data. The
 accepted split may differ between modes; `n` is an accepted-point request and
 underfilled batches are not topped up. Filtered reports omit the unweighted true
-mode-weight correction because selected rows are not posterior draws. The default
+mode-weight correction because selected rows are not posterior draws, and mark the
+boost's corrected ln Z approximate ("The evidence", below). The default
 is unfiltered. See [configuration, results and limitations](posterior_density_boost.md).
 
 Keep audit enabled. The native loop can continue after an uncleared audit;
@@ -565,6 +566,66 @@ never applied to a boost.
   of a finished network's chain (`hpc/analysis/true_check.py` does this on a cluster).
 - A point the likelihood could not evaluate is left out and counted (`... at 299 points, 1
   left out`), also when a launcher gave it a finite value to train on.
+
+### The evidence
+
+After the modes' lines every boost gives its evidence:
+
+```
+   ln Z of the network -168.6743 +- 0.0051; with the true values at the boost points -167.0331 +- 0.0149 (correction +1.6413 +- 0.0140); approximate, the points are density-filtered, not posterior draws
+```
+
+The first value is the network's, the sum of its modes' bridge evidences with the error of
+that sum. The second uses the true values the boost computes anyway: with D = true minus
+network,
+
+    Z = sum_k Z_k <exp(D)>_k ,
+
+the mean over mode k's points, a refused point counted with weight zero. Its error adds each
+mode's bridge error and the standard error of ln <exp(D)>_k in quadrature. Both are in
+`evidence` of `RUN/boost/boost_it_N.json` (`network`, `corrected` with `correction` and
+`correction_error`, `effective_fraction`, `reliable`, `points`, `approximate`, and `withheld`
+with the reason when there is no corrected value: a point without a value, a mode without a
+point, or every point refused).
+
+A network's own ln Z is off by its mean error at the posterior, which is usually several
+times its scatter there; the second value does not have that error. Measured on twisted
+Gaussians of 10 to 40 parameters, whose ln Z is known exactly (`density_filter: true`,
+boosts of 2000 points; 6 December 2026):
+
+| Run | First boost: network, corrected | Later boosts: rms of network, of corrected | rms of (corrected - exact) / error |
+|---|---|---|---|
+| 10 parameters, Gaussian | -0.360, +0.006 | 0.0049, 0.0014 (17 boosts) | 0.82 |
+| 10, two twisted pairs | -0.096, +0.014 | 0.0221, 0.0019 (18) | 0.76 |
+| 10, every pair twisted | -0.295, -0.009 | 0.0476, 0.0025 (5) | 0.97 |
+| 20, Gaussian | -0.588, -0.001 | 0.0023, 0.0013 (14) | 0.52 |
+| 20, two twisted pairs | -0.578, -0.002 | 0.0490, 0.0030 (4) | 0.82 |
+| 40, Gaussian | -1.648, -0.006 | 0.0131, 0.0048 (8) | 0.96 |
+
+The corrected value is then as good as the bridge sampling, and its error is not too small.
+
+**While the network is still far off** the mean of exp(D) rests on the few points where the
+network is lowest against the truth: it reads low, and its error is too small. The report gives
+the smallest fraction of effective points over the modes that carry the evidence
+(`effective_fraction`, about exp(-s^2) for a scatter s), and below one half the value is not
+`reliable` and the log says so. Of the 103 boosts of the twisted Gaussians, the 101 with at
+least 72% effective points were within 0.015 of the exact ln Z (rms of the deviation over the
+error 0.91); the first boosts of 10 parameters with every pair strongly twisted (9% effective,
+scatter 0.79) and of 40 parameters with two twisted pairs (2%, scatter 0.94) read 0.20 and
+0.54 low, three times their error. The network's own ln Z was 1.3 and 3.3 low there.
+What is left is the bridge's: a boost's chain may hold only a few autocorrelation times at 40
+or more parameters (`steps`), and the error given covers that only in part.
+
+**With the density filter** the points are not posterior draws, and the identity holds only
+for draws: the value is marked `approximate`. It is close where the network's error is
+nearly the same over the posterior, which the table and the following check found. On three
+44-parameter Euclid networks (whitened ΛCDM, +Σm_ν, w0waCDM+Σm_ν, boosts of 6000) the
+correction from the filtered boost points minus the same from 500 independent posterior
+samples of each network (`hpc/analysis/true_check.py`), weighted over boosts 5 to 10, was
++0.0010 ± 0.0035, +0.0073 ± 0.0064 and -0.0055 ± 0.0100. A network whose error has
+structure in the posterior (a missed narrow mode, a comb) can make the two differ; for a
+value that does not rest on this, use the true check's independent samples
+(`hpc/analysis/evidence_summary.py`).
 
 ## Settings
 

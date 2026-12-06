@@ -82,6 +82,12 @@ true evaluations, and omits `log_mean_exp`, `effective_points` and
 unfiltered diagnostic sample or another justified estimator. Reported errors on
 selected points are descriptive, not unbiased posterior error estimates.
 
+The boost's ln Z with the true values (`evidence` in the report) is still given,
+with `approximate: true`: the same mean over the selected rows. Where the network's
+error is nearly the same over the posterior, as it is once the boosts have begun on
+smooth likelihoods, the selection hardly changes that mean; measured agreement is in
+[boost.md](boost.md), "The evidence". It is an approximation, not the identity.
+
 ## Completed analytic study, 5–6 October 2026
 
 Both studies used full native adaptive training and audit, not shortened pilot

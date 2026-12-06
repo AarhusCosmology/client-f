@@ -42,6 +42,10 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   written; it is not an error ([guide](docs/boost.md), "Weights"). `hpc/analysis/evidence_summary.py` shows the error where a
   boost file has one and the spread where it has not. `bridge_log_evidence` returns the error only when asked
   (`return_error=True`); its estimate, spread and random numbers are those of before.
+- Every boost writes `evidence` in `boost_it_N.json` and a line in the log (6 December 2026): ln Z of the network (the sum
+  of its modes' bridge evidences) and ln Z with the true values at the boost's points, with errors, `approximate: true`
+  for density-filtered points ([guide](docs/boost.md), "The evidence"). Nothing else in the file changes; the corrected
+  mode weights of a filtered boost stay withheld.
 
 ## What is refused now
 
