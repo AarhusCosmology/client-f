@@ -287,10 +287,11 @@ class Regions:
         return tf.gather(tf.constant(self.groups, tf.int32), nearest)
 
 
-def _ensemble(predict, lower, upper, n_walkers, regions=None, groups=1):
+def _ensemble(predict, lower, upper, n_walkers, regions=None, groups=1, kind="aies", seed=None, options=None):
     """An AIES sampler of predict (inside the box, and inside one region when `regions` is
     given) whose temperature and region are set between runs: (sampler, beta, target).
-    groups: independent ensembles side by side (sampling/aies.py)."""
+    groups: independent ensembles side by side (sampling/aies.py). kind "hmc": independent HMC
+    chains instead (sampling/hmc.py), whose walls are the box's, with `options` for HMCSampler."""
     import tensorflow as tf
 
     from sampling.base import build_sampler
@@ -305,6 +306,9 @@ def _ensemble(predict, lower, upper, n_walkers, regions=None, groups=1):
             ok = ok & (regions.labels_tf(x) == target)
         return tf.where(ok, predict(x), -float("inf")) * beta
 
+    if kind == "hmc":
+        return build_sampler("hmc", n_walkers, len(lower), log_prob, lower=lower, upper=upper, groups=groups,
+                             seed=seed, **(options or {})), beta, target
     return build_sampler("aies", n_walkers, len(lower), log_prob,
                          **({} if groups == 1 else {"groups": groups})), beta, target
 
@@ -685,7 +689,7 @@ def cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool
 def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0, min_share=0.02,
                     walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print,
                     mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split="walkers",
-                    bridge_ensembles=None):
+                    bridge_ensembles=None, chain_sampler="aies", hmc_iterations=500, hmc_warmup=300):
     """The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
 
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
@@ -712,11 +716,20 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     split). "walkers" (the default, 3 halvings) as until now; "time" with 4 halvings; "ensembles"
     on a chain of `bridge_ensembles` (2 or 4) independent ensembles (an AIES sampler with
     groups=...), with 4 halvings for 2 and 6 for 4; None: 4 where each ensemble keeps at least
-    2 ndim walkers, else 2 (acquisition.boost.bridge_split, bridge_ensembles)."""
+    2 ndim walkers, else 2 (acquisition.boost.bridge_split, bridge_ensembles).
+
+    chain_sampler: the sampler of each mode's T = 1 chain (acquisition.boost.sampler). "aies"
+    (the default): `steps` steps after steps / 5 of burn-in, every 20th stored. "hmc": the walkers
+    as independent HMC chains (sampling/hmc.py), `hmc_iterations` iterations after a warm-up of
+    `hmc_warmup` (step size, mass matrix, trajectory length), every iteration stored. The cooling,
+    the climbs and the mixing test use AIES either way. The walkers of an HMC chain are independent
+    once the warm-up is over, so the bridge's halves by walker share nothing."""
     from scipy.special import logsumexp
 
     if bridge_split not in ("walkers", "time", "ensembles"):
         raise ValueError(f"bridge_split must be 'walkers', 'time' or 'ensembles', not {bridge_split!r}")
+    if chain_sampler not in ("aies", "hmc"):
+        raise ValueError(f"chain_sampler must be 'aies' or 'hmc', not {chain_sampler!r}")
     rng = np.random.default_rng(seed)
     lower, upper = np.asarray(lower, float), np.asarray(upper, float)
     if bridge_split != "ensembles":
@@ -778,10 +791,13 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
            f"whose highest maximum lies {depths} "
            f"below the highest mode's (acquisition.boost.mode_depth {mode_depth:g})" if deep else "")
         + (f"; each mode's chain in {bridge_ensembles} independent ensembles for the bridge"
-           if bridge_split == "ensembles" else "; the bridge halves by time" if bridge_split == "time" else ""))
+           if bridge_split == "ensembles" else "; the bridge halves by time" if bridge_split == "time" else "")
+        + (f"; each mode's chain by HMC ({hmc_iterations} iterations after {hmc_warmup} of warm-up)"
+           if chain_sampler == "hmc" else ""))
     regions = Regions(clouds, lower, upper, groups) if count > 1 else None
     sampler, beta, target = _ensemble(predict, lower, upper, walkers, regions,
-                                      groups=bridge_ensembles)
+                                      groups=bridge_ensembles, kind=chain_sampler,
+                                      seed=int(rng.integers(2 ** 31)) if chain_sampler == "hmc" else None)
     modes = []
     for k in range(count):
         cloud = at_one[labels == k]
@@ -790,8 +806,14 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         own = cloud[inside(cloud)]
         beta.assign(1.0)
         target.assign(k)
-        sampler.run(n_steps=steps, initial_positions=_fill(own if len(own) else cloud, walkers, lower, upper, in_region, rng),
-                    burn_in=max(1, steps // 5), progress=False, thin=20, chunk_size=5000)
+        start = _fill(own if len(own) else cloud, walkers, lower, upper, in_region, rng)
+        chain_started = time.monotonic()
+        if chain_sampler == "hmc":
+            sampler.run(n_steps=hmc_iterations, initial_positions=start, burn_in=hmc_warmup, progress=False, thin=1)
+        else:
+            sampler.run(n_steps=steps, initial_positions=start, burn_in=max(1, steps // 5), progress=False, thin=20,
+                        chunk_size=5000)
+        chain_seconds = time.monotonic() - chain_started
         chain = np.array(sampler.chain())                  # (stored steps, walkers, ndim)
         x = chain.reshape(-1, len(lower))
         f = np.array(sampler.log_prob(), float).reshape(-1)
@@ -805,8 +827,15 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                           efficiency=efficiency,
                           walkers=int(len(cloud)), peak=peak, peak_value=float(values(peak[None])[0]),
                           acceptance=float(np.mean(sampler.acceptance_fraction().numpy()))))
-        modes[-1].update(max_tau=float(sampler.max_tau), steps=int(steps),
-                         chain_walkers=int(walkers), stored_samples=int(len(x)))
+        modes[-1].update(max_tau=float(sampler.max_tau), steps=int(steps if chain_sampler == "aies" else hmc_iterations),
+                         chain_walkers=int(walkers), stored_samples=int(len(x)), chain_seconds=float(chain_seconds))
+        if chain_sampler == "hmc":   # max_tau in iterations; the cost in gradients at all walkers
+            modes[-1].update(sampler="hmc", step_size=float(sampler.step_size),
+                             trajectory_length=float(sampler.trajectory_length),
+                             leapfrog_per_iteration=sampler.sampling_leapfrog / max(1, hmc_iterations),
+                             gradient_evaluations=int(sampler.gradient_evaluations),
+                             accept_prob=float(sampler.mean_accept_prob), stuck_walkers=int(sampler.stuck_walkers),
+                             warmup=sampler.warmup)
     sampler.reset()
     order = np.argsort([-m["log_evidence"] for m in modes], kind="stable")
     modes = [modes[k] for k in order]
@@ -816,10 +845,17 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     for k, m in enumerate(modes):
         log(f"   mode {k + 1}: weight {100 * m['weight']:.1f}% (log evidence {m['log_evidence']:.3f} +- {m['log_evidence_error']:.3f}, "
             f"spread of the halvings {m['log_evidence_spread']:.3f}, "
-            f"proposal efficiency {m['efficiency']:.2f}); {m['walkers']} walkers; highest value {m['peak_value']:.2f}")
+            f"proposal efficiency {m['efficiency']:.2f}); {m['walkers']} walkers; highest value {m['peak_value']:.2f}"
+            + (f"; HMC step {m['step_size']:.3g}, {m['leapfrog_per_iteration']:.1f} leapfrog steps per iteration, "
+               f"acceptance {m['accept_prob']:.2f}, max tau {m['max_tau']:.1f} iterations"
+               + (f", {m['stuck_walkers']} walkers stuck" if m["stuck_walkers"] else "")
+               if m.get("sampler") == "hmc" else ""))
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
                        walkers=int(walkers), barrier=float(barrier),
                        **({} if test is None else {"mixing": test}),
                        **({} if mode_depth is None else {"mode_depth": float(mode_depth), "deep_modes": deep}),
                        **({} if bridge_split == "walkers" else {"bridge_split": bridge_split,
-                                                               "bridge_ensembles": int(bridge_ensembles)}))
+                                                               "bridge_ensembles": int(bridge_ensembles)}),
+                       **({} if chain_sampler == "aies" else {"sampler": chain_sampler,
+                                                             "hmc_iterations": int(hmc_iterations),
+                                                             "hmc_warmup": int(hmc_warmup)}))

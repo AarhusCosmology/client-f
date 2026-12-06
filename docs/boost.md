@@ -646,6 +646,9 @@ value that does not rest on this, use the true check's independent samples
 | `balance_floor` | null | opt-in, a weight in (0, 1]: a mode lighter than this gets its equal share times its weight over the floor; heavier modes share equally, as without it (below) |
 | `bridge_split` | `walkers` | opt-in `ensembles`: each mode's chain runs as independent AIES ensembles (the same network calls), and its bridge ln Z fits the mixture to half of them and bridges with the others; no bias from the walkers' coupling, which makes the walker halving read low by about one error on CLOE network 14 ("Weights", above) |
 | `bridge_ensembles` | null | with `bridge_split: ensembles`, 2 or 4; null: 4 where each ensemble keeps at least 2 ndim of the `walkers` (up to 64 parameters with 512), else 2 |
+| `sampler` | `aies` | opt-in `hmc` (prototype): each mode's T = 1 chain is the walkers as independent HMC chains on the network, with a dense mass matrix, step size and trajectory length tuned in a warm-up and the box's walls reflecting; the cooling and climbs stay AIES ([boost_hmc.md](boost_hmc.md)) |
+| `hmc_iterations` | 500 | with `sampler: hmc`: iterations of each mode's chain, every one stored |
+| `hmc_warmup` | 300 | with `sampler: hmc`: warm-up iterations before them |
 
 `mode_depth`. Every mode gets the same number of points whatever its weight,
 so a "mode" far down in the tail costs as much as the posterior. The first boost of a branch of

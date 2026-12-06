@@ -29,4 +29,9 @@ def build_sampler(name, n_walkers, ndim, log_prob_fn, **options):
         return AIESampler(
             n_walkers=n_walkers, ndim=ndim, log_prob_fn=log_prob_fn, **options
         )
-    raise ValueError(f"Unknown sampler name: {name}. Available samplers: ['aies']")
+    if name == "hmc":
+        from .hmc import HMCSampler
+        return HMCSampler(
+            n_walkers=n_walkers, ndim=ndim, log_prob_fn=log_prob_fn, **options
+        )
+    raise ValueError(f"Unknown sampler name: {name}. Available samplers: ['aies', 'hmc']")

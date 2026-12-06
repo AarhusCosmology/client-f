@@ -48,6 +48,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   Z = Z_network <exp(true - network)>, with errors; no extra true call. On twisted Gaussians of 10 to 40 parameters
   with an exact ln Z the second is within 0.001-0.005 of it from the second boost on, where the network's own is
   0.002-0.05 off. With the density filter it is marked approximate ([guide](docs/boost.md), "The evidence").
+- **HMC for the modes' chains (opt-in prototype).** `sampler: hmc` samples each mode's T = 1 chain with the walkers as
+  independent HMC chains on the network (dense mass matrix, step size and trajectory length tuned in a warm-up, the
+  box's walls reflecting). AIES's autocorrelation time grows as about D^1.35, so its 10 000 steps missed ln Z by 0.17
+  at 80 and by 10 at 160 parameters on twisted Gaussians with exact evidences ([guide](docs/boost_hmc.md)).
 - **Where the network is believed.** `region` confines chains and searches to where verified boost points reach; `region_quantile`
   makes that reach robust against a far point ([guide](docs/boost_background_region.md)).
 - **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least

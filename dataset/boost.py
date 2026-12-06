@@ -98,7 +98,10 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
            {"mixing": config.mixing, "candidate_barrier": config.candidate_barrier}),
         **({} if getattr(config, "mode_depth", None) is None else {"mode_depth": config.mode_depth}),
         **({} if getattr(config, "bridge_split", "walkers") == "walkers" else
-           {"bridge_split": config.bridge_split, "bridge_ensembles": config.bridge_ensembles}))
+           {"bridge_split": config.bridge_split, "bridge_ensembles": config.bridge_ensembles}),
+        **({} if getattr(config, "sampler", "aies") == "aies" else
+           {"chain_sampler": config.sampler, "hmc_iterations": config.hmc_iterations,
+            "hmc_warmup": config.hmc_warmup}))
     points, predicted, label = [], [], []
     selection = None
     floor = getattr(config, "balance_floor", None)

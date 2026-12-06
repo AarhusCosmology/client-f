@@ -54,6 +54,8 @@ def _validate_mapping(cls, data):
     choices = {'wrapper': {'cobaya', 'montepython', 'derived_coordinates'},
                'sampler': {'aies'}, 'metric': {'gaussian_posterior_drift', 'tempered_batch_scatter'},
                'sampling_strategy': {'lhs', 'sobol', 'uniform'}}
+    if cls.__name__ == "BoostConfig":   # the boost's mode chain may also be HMC (sampling/hmc.py)
+        choices['sampler'] = {'aies', 'hmc'}
     for name, allowed in choices.items():
         if name in data and data[name] not in allowed:
             raise ValueError(f"{cls.__name__}.{name}: expected one of {sorted(allowed)}")
@@ -273,12 +275,30 @@ class BoostConfig:
     # Ignored when the number of iterations is given on the command line (-i). null: the
     # run's last iteration decides, as before.
     boosts: int | None = None
+    # Opt-in. "hmc": each mode's T = 1 chain is the walkers as independent HMC chains on the
+    # network (sampling/hmc.py): a dense mass matrix from the chains' own covariance, the step size
+    # and trajectory length tuned in the warm-up, the box's walls reflecting. hmc_iterations after
+    # hmc_warmup, every iteration stored (500 is as many rows as AIES's 10 000 steps thinned by 20).
+    # The cooling, climbs and mixing test stay AIES. AIES's autocorrelation time grows as about
+    # 5.2 D^1.35 steps (4840 at 160 parameters), so its 10 000 steps missed ln Z by 0.17 at 80D and
+    # by 10 at 160D on twisted Gaussians (6 December 2026); see sampling/hmc.py for HMC's.
+    # "aies": the default, as before.
+    sampler: str = "aies"
+    hmc_iterations: int = 500
+    hmc_warmup: int = 300
 
     @classmethod
     def from_dict(cls, d):
         if d is None:
             return None
         _validate_mapping(cls, d)
+        if d.get("sampler", "aies") not in ("aies", "hmc"):
+            raise ValueError("acquisition.boost.sampler must be 'aies' or 'hmc'")
+        if ({"hmc_iterations", "hmc_warmup"} & set(d)) and d.get("sampler", "aies") != "hmc":
+            raise ValueError("acquisition.boost.hmc_iterations and hmc_warmup need acquisition.boost.sampler: hmc")
+        for key, least in (("hmc_iterations", 10), ("hmc_warmup", 20)):
+            if key in d and (isinstance(d[key], (bool, str, float)) or d[key] is None or int(d[key]) < least):
+                raise ValueError(f"acquisition.boost.{key} must be an integer of at least {least}")
         missing = {"n", "start_iteration"} - set(d)
         if missing:
             raise ValueError(f"acquisition.boost needs {sorted(missing)}")
@@ -333,6 +353,7 @@ class BoostConfig:
                    "mixing": lambda v: None if v is None else float(v),
                    "balance_floor": lambda v: None if v is None else float(v),
                    "bridge_split": lambda v: v, "bridge_ensembles": lambda v: None if v is None else int(v),
+                   "sampler": lambda v: v,
                    "boosts": lambda v: None if v is None else int(v)}
         out = cls(**{k: (special[k](v) if k in special else bool(v) if kinds[k] in (bool, "bool") else
                         float(v) if kinds[k] in (float, "float") else int(v)) for k, v in d.items()})

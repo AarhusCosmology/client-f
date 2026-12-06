@@ -75,6 +75,21 @@ The injected points (`prior.n_inject`, `acquisition.n_inject`) and their window
   own old injections) and the runs' last networks standing in for the truth (everything
   else). Do not quote the second kind as true values.
 
+## Before changing `sampling/hmc.py`
+
+`acquisition.boost.sampler: hmc`, opt-in and a prototype: each mode's T = 1 chain as independent HMC chains on the
+network; read [docs/boost_hmc.md](docs/boost_hmc.md). Keep these:
+
+* After the warm-up nothing is adapted and no walker is moved: the walkers are then independent chains, which the
+  bridge's halves by walker rely on. Stuck walkers are moved onto others in the warm-up only (`_reseat`).
+* The walls of the box reflect (position to the wall, the momentum's normal component reversed in the whitened
+  metric). That keeps the leapfrog map reversible and volume preserving; clipping or rejecting at the wall instead
+  would not sample a posterior cut by the box correctly (`tests/test_hmc.py`, the truncated normal).
+* The trajectory length comes from the ChEES rate measured along one probe trajectory from every walker. The
+  paper's stochastic-gradient update of T drifted to 15-27 times the best length on whitened Gaussians.
+* The momenta and acceptance draws come from a seeded NumPy generator (posterior_modes passes one drawn from its
+  own), so a chain reproduces exactly; the AIES path draws no extra random numbers.
+
 ## Before changing `dataset/boost.py` or `sampling/modes.py`
 
 `acquisition.boost` replaces an iteration's tempered batch by posterior samples of the
