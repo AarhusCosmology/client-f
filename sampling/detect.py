@@ -102,7 +102,8 @@ def main(argv=None):
         **({} if args.barrier_only else {"mixing": mixing, "candidate_barrier": boost.candidate_barrier}),
         **({} if boost.mode_depth is None else {"mode_depth": boost.mode_depth}),
         **({} if boost.bridge_split == "walkers" else
-           {"bridge_split": boost.bridge_split, "bridge_ensembles": boost.bridge_ensembles}))
+           {"bridge_split": boost.bridge_split, "bridge_ensembles": boost.bridge_ensembles}),
+        whiten_climb=boost.climb == "whitened")
 
     out = run / "modes"
     out.mkdir(exist_ok=True)

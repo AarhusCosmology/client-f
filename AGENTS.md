@@ -119,6 +119,13 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
   its peak, which hides a barrier of that size, and a walker stranded on the barrier joins the
   two sides (the first version did both on SINU). Climbs that stall more than `barrier` under
   a maximum they are joined to are left out for the same reason.
+* So the climbs must reach their maxima. By default (`climb: whitened`, 7 December 2026) they
+  climb in coordinates whitened by the walkers' own spread; in box units Adam cannot follow a
+  rotated posterior with very unequal widths, and twisted Gaussians with 40 parameters lost 400 to
+  500 of 512 walkers a boost, or every one (docs/boost.md, "How the walkers climb";
+  `tests/test_boost.py` WhitenedClimb). `climb: box` must stay exactly the climb of before
+  (rates 0.01 to 1e-4, the same Adam steps and clipping); do not change the whitened steps (0.3
+  to 1e-5) without the measurements in that section.
 * Mode weights come from the per-mode evidences (bridge sampling), never from the tempered
   chain's split between modes: that was off by 0.2 in log-odds per network, measured. An evidence
   that is not finite stops the boost before any true call (`mode_log_evidence`): the weights are

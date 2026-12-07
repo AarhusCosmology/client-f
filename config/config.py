@@ -286,6 +286,17 @@ class BoostConfig:
     sampler: str = "aies"
     hmc_iterations: int = 500
     hmc_warmup: int = 300
+    # How the cooled walkers climb to their maxima (the boost's mode search, the mixing test and
+    # the audit's chain search; sampling/modes.py climb). "whitened" (the default since 7 December
+    # 2026): Adam in coordinates whitened by the walkers' own mean and covariance. "box": Adam in
+    # box units, as before. On rotated posteriors whose widths differ a hundredfold (twisted
+    # Gaussians, box +-10 marginal sd) the box-unit climbs from 512 exact posterior draws ended a
+    # median 16 log-units under the maximum at 40 parameters with one twisted pair (3 of 512
+    # within the barrier of 4): those runs' boosts dropped 400-500 of their 512 walkers and found
+    # no mode in 17 of 30 iterations. Whitened, every climb ended within the barrier at 10 to 160
+    # parameters, the median within 1e-7 of the maximum. Euclid CLOE in its physical box (+-10 marginal Fisher sigma) dropped
+    # 200-283 of 512 walkers at boosts 2 to 5; with its nuisances whitened in the likelihood, none.
+    climb: str = "whitened"
 
     @classmethod
     def from_dict(cls, d):
@@ -294,6 +305,8 @@ class BoostConfig:
         _validate_mapping(cls, d)
         if d.get("sampler", "aies") not in ("aies", "hmc"):
             raise ValueError("acquisition.boost.sampler must be 'aies' or 'hmc'")
+        if d.get("climb", "whitened") not in ("whitened", "box"):
+            raise ValueError("acquisition.boost.climb must be 'whitened' or 'box'")
         if ({"hmc_iterations", "hmc_warmup"} & set(d)) and d.get("sampler", "aies") != "hmc":
             raise ValueError("acquisition.boost.hmc_iterations and hmc_warmup need acquisition.boost.sampler: hmc")
         for key, least in (("hmc_iterations", 10), ("hmc_warmup", 20)):
@@ -353,7 +366,7 @@ class BoostConfig:
                    "mixing": lambda v: None if v is None else float(v),
                    "balance_floor": lambda v: None if v is None else float(v),
                    "bridge_split": lambda v: v, "bridge_ensembles": lambda v: None if v is None else int(v),
-                   "sampler": lambda v: v,
+                   "sampler": lambda v: v, "climb": lambda v: v,
                    "boosts": lambda v: None if v is None else int(v)}
         out = cls(**{k: (special[k](v) if k in special else bool(v) if kinds[k] in (bool, "bool") else
                         float(v) if kinds[k] in (float, "float") else int(v)) for k, v in d.items()})

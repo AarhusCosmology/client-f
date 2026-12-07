@@ -324,7 +324,8 @@ the bias itself. The boost does both of the last two in one step.
 
 1. **Modes** (`sampling/modes.py`; no true calls). An ensemble started on the iteration's
    tempered chain is cooled to T = 1 through a ladder of temperatures. Every walker then climbs
-   to its local maximum (projected gradient ascent in box units). Two maxima belong to the same
+   to its local maximum (projected gradient ascent, by default in coordinates whitened by the
+   walkers' own spread: [below](#how-the-walkers-climb)). Two maxima belong to the same
    mode when the straight path between them never dips more than `barrier` log-units (default
    4, a Delta chi^2 of 8) below the lower of the two; the connected groups are the modes, and a
    walker belongs to the mode of its maximum. Groups with less than `min_share` of the walkers
@@ -487,7 +488,55 @@ there. Any other error in a boost still stops the run.
 
 A boost that falls back is a sign that the boosts began too early: read the error at the
 tempered batch before `start_iteration` (README, convergence section) and the error at the
-first boosts.
+first boosts. Before 7 December 2026 it could also be the climb's fault (next section).
+
+### How the walkers climb
+
+Each cooled walker climbs with Adam for 600 steps, the step shrinking geometrically, and the
+highest point it visits is its maximum. `climb: whitened` (the default since 7 December 2026)
+climbs in coordinates whitened by the walkers' own mean and covariance, x = m + L v, with
+steps from 0.3 to 1e-5 of their spread; after every step the point is put back into the box.
+`climb: box` climbs in box units with steps from 0.01 to 1e-4 of the box, as before.
+
+Adam scales each coordinate on its own. In box units that cannot follow a posterior whose
+widths differ by orders of magnitude along directions that are not the box's axes, and a climb
+that has not reached its maximum is left out of the modes when it ends more than `barrier`
+below a maximum it is joined to. Measured on the twisted Gaussians of the dimension-scaling
+study (widths 0.1 to 10 along random directions, box ±10 marginal sd), climbing from 512 exact
+posterior draws on the exact likelihood:
+
+| parameters | start below the maximum (median) | box units: median below, Gaussian / 2 pairs / every pair | box units: within 4 of 512 | whitened: largest below |
+|---|---|---|---|---|
+| 10 | 4.6 | 0.04 / 0.04 / 0.40 | 512 / 512 / 502 | 0.02 |
+| 20 | 9.5 | 0.43 / 1.9 / 2.0 | 512 / 409 / 427 | 0.03 |
+| 40 | 19.3 | 1.5 / 16.0 / 12.2 | 507 / 3 / 1 | 0.13 |
+| 44 (3 pairs, CLOE-like) | 21.6 | 5.1 | 202 | 2e-8 |
+| 80 | 39.2 | 4.3 / 4.4 / 38 | 213 / 207 / 0 | 2.9 |
+| 160 | 79.2 | 6.3 / 25 / 72 | 38 / 10 / 0 | 4e-4 |
+
+Whitened, all 512 climbs end within the barrier in every case, the median within 1e-7 of the
+maximum; the largest miss, 2.9, is one walker at 80 parameters with two pairs. ("Every pair":
+each pair twisted at b = 0.5, family F2 of the study; the CLOE-like case has 3 pairs at b = 0.6. Every
+pair twisted with the realistic total spread, family F3, gives medians of 0.17, 0.67, 5.1, 13.6
+and 13.9 in box units at 10 to 160 parameters.)
+
+The cooled walkers of a real boost start lower still. The runs of that study (CLiENT before this
+change) dropped 400 to 500 of their 512 walkers at every boost with 40 parameters, the plain
+Gaussian included, and the two twisted runs with 40 parameters found no mode in 17 of their 30
+boost iterations. From the same exact draws on four of those runs' networks the whitened climbs
+kept all 512 walkers in one mode, each within 0.01 of the top, where the box-unit climbs kept 0
+to 32. Of the real likelihoods, Euclid CLOE in its physical box (±10 marginal Fisher sigma, 44
+parameters) dropped 200 to 283 walkers at its boosts 2 to 5; with its nuisances whitened in the
+likelihood, and on Planck, SIDR and the 31-parameter ridge, none or one.
+
+The step sizes: 0.01 to 1e-4 in whitened units travel too little (a median 2 below the maximum
+with 40 parameters and two pairs), 1 or 3 overshoot on the curved ridges, and 0.3 to 1e-5 also
+brings walkers spread three times as widely as the posterior within the barrier (464 to 505 of
+512 at 10 to 160 parameters). With fewer than 2 (ndim + 1) walkers there is no covariance to
+whiten with, and the climb is in box units. The mixing test's climbs and the audit's chain search
+(`cooled_peaks`) follow the same setting; the audit's own climbs from uniform points
+(`training/audit.py`) are in box units either way. `info["climb"]` (`search.climb` in
+`boost_it_N.json`) says which climb a boost used.
 
 The next network is trained on the combined set in the ordinary way (warm start, ordinary
 schedule, the audit if configured).
@@ -649,6 +698,7 @@ value that does not rest on this, use the true check's independent samples
 | `sampler` | `aies` | opt-in `hmc` (prototype): each mode's T = 1 chain is the walkers as independent HMC chains on the network, with a dense mass matrix, step size and trajectory length tuned in a warm-up and the box's walls reflecting; the cooling and climbs stay AIES ([boost_hmc.md](boost_hmc.md)) |
 | `hmc_iterations` | 500 | with `sampler: hmc`: iterations of each mode's chain, every one stored |
 | `hmc_warmup` | 300 | with `sampler: hmc`: warm-up iterations before them |
+| `climb` | `whitened` | how the cooled walkers climb to their maxima: in coordinates whitened by their own spread, or `box` (box units, as before 7 December 2026); also the mixing test's and the audit's chain search's climbs ([above](#how-the-walkers-climb)) |
 
 `mode_depth`. Every mode gets the same number of points whatever its weight,
 so a "mode" far down in the tail costs as much as the posterior. The first boost of a branch of

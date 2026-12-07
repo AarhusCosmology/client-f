@@ -258,6 +258,90 @@ class Modes(unittest.TestCase):
         np.testing.assert_allclose(modes[0]["x"].std(axis=0), SIGMA_A, rtol=0.2)
 
 
+def twisted_gaussian(d=40, k=2, b=1.0, seed=2026):
+    """The dimension-scaling study's twisted Gaussian (work/dimension-scaling, analytic_twist.py,
+    family F1 at 40 parameters): z standard normal, u_{2j} = z_{2j} + b (z_{2j-1}^2 - 1) for k
+    pairs, x = Q diag(s) u with Q random orthogonal and s log-uniform in [0.1, 10]; the box is
+    +-10 marginal sd. Returns (log-likelihood, maximum 0 at z = 0; lower; upper; exact draws)."""
+    rng = np.random.default_rng([seed, d])
+    q, r = np.linalg.qr(rng.standard_normal((d, d)))
+    q = q * np.sign(np.diag(r))
+    s = np.exp(rng.uniform(np.log(0.1), np.log(10.0), size=d))
+    var_u = np.ones(d)
+    var_u[1:2 * k:2] = 1.0 + 2.0 * b ** 2
+    half = 10.0 * np.sqrt(np.sum((q * s) ** 2 * var_u, axis=1))
+    q_t, s_t = tf.constant(q, tf.float32), tf.constant(s, tf.float32)
+
+    def predict(x):
+        u = tf.matmul(x, q_t) / s_t
+        even, odd = u[:, 0:2 * k:2], u[:, 1:2 * k:2]
+        z = odd - b * (even ** 2 - 1.0)
+        return -0.5 * (tf.reduce_sum(u * u, axis=1) - tf.reduce_sum(odd ** 2, axis=1) + tf.reduce_sum(z ** 2, axis=1))
+
+    def draws(n, seed, spread=1.0):
+        z = spread * np.random.default_rng(seed).normal(size=(n, d))
+        u = z.copy()
+        u[:, 1:2 * k:2] += b * (z[:, 0:2 * k:2] ** 2 - 1.0)
+        return np.clip((u * s) @ q.T, -half, half).astype(np.float32)
+    return predict, -half, half, draws
+
+
+class WhitenedClimb(unittest.TestCase):
+    """acquisition.boost.climb: the walkers climb in coordinates whitened by their own spread
+    (the default) or in box units (sampling/modes.py climb)."""
+
+    def test_box_units_stall_on_a_rotated_twisted_posterior_whitened_climbs_reach_the_peak(self):
+        predict, lower, upper, draws = twisted_gaussian()
+        start = draws(512, 1)
+        values = as_numpy(predict)
+        below = -values(climb(predict, start, lower, upper))
+        # Measured in the study (7 December 2026): a median 16 log-units under the maximum,
+        # 3 of 512 within the boost's barrier of 4.
+        self.assertGreater(np.median(below), 10.0)
+        self.assertLess(np.sum(below <= 4.0), 20)
+        below = -values(climb(predict, start, lower, upper, whiten=True))
+        self.assertLess(below.max(), 0.5)                                   # measured 0.13
+        self.assertLess(np.median(below), 1e-6)
+
+    def test_the_mode_search_keeps_the_walkers_the_box_unit_climbs_lose(self):
+        predict, lower, upper, draws = twisted_gaussian()
+        hot = draws(4000, 2, spread=np.sqrt(7.0))
+        settings = dict(walkers=128, cool_steps=300, steps=1000, components=1, seed=3, log=lambda *_: None)
+        # The cooling chain is not reproducible (XLA ignores the seed of tf.random.uniform). In box
+        # units most climbs end more than the barrier down: usually none is left (NoModeFound), and
+        # sometimes the 3 that min_share needs survive.
+        try:
+            _, info = posterior_modes(predict, lower, upper, hot, 7.0, whiten_climb=False, **settings)
+            dropped = info["dropped_walkers"]
+        except NoModeFound:
+            dropped = settings["walkers"]
+        self.assertGreater(dropped, settings["walkers"] // 2)
+        modes, info = posterior_modes(predict, lower, upper, hot, 7.0, **settings)
+        # Ten repeats (7 December 2026): box units dropped 106-124 of 128 or found no mode (4 times);
+        # whitened found the one mode each time and dropped 0 (8 times) or 1 walker.
+        self.assertEqual((len(modes), info["climb"]), (1, "whitened"))
+        self.assertLessEqual(info["dropped_walkers"], 3)
+
+    def test_too_few_points_to_whiten_climb_in_box_units(self):
+        from sampling.modes import whitening
+
+        start = np.array([A + 0.05, B - 0.03], np.float32)
+        self.assertIsNone(whitening(start))
+        np.testing.assert_array_equal(climb(two_peaks(), start, LOWER, UPPER, whiten=True),
+                                      climb(two_peaks(), start, LOWER, UPPER))
+        _, info = posterior_modes(one_peak, LOWER, UPPER, tempered(), 7.0, seed=3, log=lambda *_: None,
+                                  whiten_climb=False, **SETTINGS)
+        self.assertEqual(info["climb"], "box")
+
+    def test_configuration(self):
+        base = dict(n=10, start_iteration=2)
+        self.assertEqual(BoostConfig.from_dict(base).climb, "whitened")
+        self.assertEqual(BoostConfig.from_dict(dict(base, climb="box")).climb, "box")
+        for wrong in ("Box", "whiten", None, True):
+            with self.assertRaisesRegex(ValueError, "climb"):
+                BoostConfig.from_dict(dict(base, climb=wrong))
+
+
 class Boost(unittest.TestCase):
     def config(self, n):
         return BoostConfig.from_dict(dict(n=n, start_iteration=0, **SETTINGS))

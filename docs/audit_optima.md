@@ -178,7 +178,8 @@ known as the audit runs), a round whose own climbs flag nothing takes one more l
 1. it runs the network's acquisition chain, the one the sampling step would run (same
    sampler, walkers, steps and start), on the master, inside the audit's collective;
 2. it cools the last tenth of that chain to T = 1 and climbs, with the boost's own settings
-   and seed (`sampling.modes.cooled_peaks`: the first steps of the boost's mode search);
+   and seed (`sampling.modes.cooled_peaks`: the first steps of the boost's mode search; the
+   climb is whitened unless `acquisition.boost.climb: box`, [boost.md](boost.md#how-the-walkers-climb));
 3. a summit more than `tau` above the best true value is evaluated, together with cooled
    walkers that climbed to it, up to the round's `k` points, and the network is fine-tuned
    as after any round.

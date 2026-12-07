@@ -101,7 +101,8 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
            {"bridge_split": config.bridge_split, "bridge_ensembles": config.bridge_ensembles}),
         **({} if getattr(config, "sampler", "aies") == "aies" else
            {"chain_sampler": config.sampler, "hmc_iterations": config.hmc_iterations,
-            "hmc_warmup": config.hmc_warmup}))
+            "hmc_warmup": config.hmc_warmup}),
+        whiten_climb=getattr(config, "climb", "whitened") == "whitened")
     points, predicted, label = [], [], []
     selection = None
     floor = getattr(config, "balance_floor", None)

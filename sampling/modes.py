@@ -70,37 +70,98 @@ def as_numpy(predict):
     return values
 
 
-def climb(predict, points, lower, upper, steps=600, rates=(0.01, 1e-4)):
-    """The local maximum each point climbs to: Adam in box units, projected onto the box, the
-    step shrinking from rates[0] to rates[1]; the highest point visited is returned."""
+BOX_RATES = (0.01, 1e-4)        # Adam's step in box units, first and last
+WHITENED_RATES = (0.3, 1e-5)    # in units of the climbing points' own spread
+
+
+def climb(predict, points, lower, upper, steps=600, rates=None, whiten=False):
+    """The local maximum each point climbs to: Adam, projected onto the box, the step shrinking
+    from rates[0] to rates[1]; the highest point visited is returned.
+
+    whiten=False: Adam in box units, rates BOX_RATES unless given. whiten=True: Adam in
+    coordinates whitened by the points' own spread, x = lower + width (m + L v) with m and L L^T
+    the mean and covariance of the points in box units, rates WHITENED_RATES (in units of that
+    spread) unless given; after each step the point is put back into the box and v follows it.
+    With fewer than 2 (ndim + 1) points the climb is in box units (whitening() says when).
+
+    Why whitened (acquisition.boost.climb, the default since 7 December 2026): Adam scales each
+    box coordinate on its own, and cannot follow a posterior whose widths differ by orders of
+    magnitude along directions that are not the box's axes. Measured on the twisted Gaussians of
+    the dimension-scaling study (widths 0.1 to 10 along random directions, box +-10 marginal sd;
+    512 exact posterior draws climbing, the exact likelihood): in box units the climbs ended a
+    median 16 log-units under the maximum at 40 parameters with one twisted pair (3 of 512
+    within the boost's barrier of 4), 1.5 for the plain Gaussian, 4.3 for the Gaussian at 80; the
+    runs' boosts dropped 400-500 of their 512 cooled walkers at 40 parameters and found no mode
+    at all in 17 of 30 iterations of the two twisted runs. Whitened, every climb ended within
+    the barrier at 10 to 160 parameters, the median within 1e-7 of the maximum (box units: 0 to
+    10 of 512 within it at 160). The steps: (0.01, 1e-4) in whitened units
+    travel too little (40 parameters, one pair: median 2 under the maximum); (0.3, 1e-5) also
+    brings walkers three times as widely spread as the posterior within the barrier (464-505 of
+    512 at 10 to 160 parameters); (1, 1e-5) and (3, 1e-5) overshoot on the curved ridges."""
     import tensorflow as tf
 
     lower, width = np.asarray(lower, float), np.asarray(upper, float) - np.asarray(lower, float)
+    start = np.clip((np.asarray(points, float) - lower) / width, 0.0, 1.0)
+    frame = whitening(start) if whiten else None
+    if rates is None:
+        rates = BOX_RATES if frame is None else WHITENED_RATES
     lo_t, width_t = tf.constant(lower, tf.float32), tf.constant(width, tf.float32)
-    u = tf.Variable(np.clip((np.asarray(points, float) - lower) / width, 0.0, 1.0), dtype=tf.float32)
+    if frame is None:
+        def to_box(v):
+            return v
+
+        def from_box(u):
+            return u
+        v = tf.Variable(start, dtype=tf.float32)
+    else:
+        mean_t, factor_t = tf.constant(frame[0], tf.float32), tf.constant(frame[1], tf.float32)
+
+        def to_box(v):
+            return mean_t + tf.matmul(v, factor_t, transpose_b=True)
+
+        def from_box(u):
+            return tf.transpose(tf.linalg.triangular_solve(factor_t, tf.transpose(u - mean_t), lower=True))
+        v = tf.Variable(np.linalg.solve(frame[1], (start - frame[0]).T).T, dtype=tf.float32)
     rate = tf.Variable(rates[0], dtype=tf.float32, trainable=False)
     optimizer = tf.keras.optimizers.Adam(learning_rate=lambda: rate)
-    best_u = tf.Variable(u)
-    best_f = tf.Variable(predict(lo_t + u * width_t))
+    best_u = tf.Variable(tf.constant(start, tf.float32))
+    best_f = tf.Variable(predict(lo_t + best_u * width_t))
 
     @tf.function
     def ascend():
         with tf.GradientTape() as tape:
+            u = to_box(v)
             f = predict(lo_t + u * width_t)
             loss = -tf.reduce_sum(f)
         better = f > best_f
         best_f.assign(tf.where(better, f, best_f))
         best_u.assign(tf.where(better[:, None], u, best_u))
-        optimizer.apply_gradients([(tape.gradient(loss, u), u)])
-        u.assign(tf.clip_by_value(u, 0.0, 1.0))
+        optimizer.apply_gradients([(tape.gradient(loss, v), v)])
+        v.assign(from_box(tf.clip_by_value(to_box(v), 0.0, 1.0)))
 
     for step in range(steps):
         rate.assign(rates[0] * (rates[1] / rates[0]) ** (step / max(1, steps - 1)))
         ascend()
+    u = to_box(v)
     f = predict(lo_t + u * width_t)
     better = f > best_f
     best_u.assign(tf.where(better[:, None], u, best_u))
-    return (lower + best_u.numpy().astype(float) * width).astype(np.float32)
+    return (lower + np.clip(best_u.numpy().astype(float), 0.0, 1.0) * width).astype(np.float32)
+
+
+def whitening(start, floor=1e-10):
+    """(mean, lower Cholesky factor of the covariance) of points in box units, for
+    climb(whiten=True); None with fewer than 2 (ndim + 1) points, or when the covariance is not
+    positive definite. `floor` is added to the variances (box units squared, a spread of 1e-5 of
+    the box): walkers piled on a bound in one coordinate do not make the factor singular."""
+    start = np.asarray(start, float)
+    n, ndim = start.shape
+    if n < 2 * (ndim + 1):
+        return None
+    try:
+        return start.mean(axis=0), np.linalg.cholesky(np.cov(start, rowvar=False) + floor * np.eye(ndim))
+    except np.linalg.LinAlgError:
+        return None
 
 
 def _paths(values, points, interior):
@@ -211,7 +272,7 @@ def _memory(before, after, k):
 
 
 def assign_basins(predict, values, points, peaks, basin, lower, upper, rng, representatives=48,
-                  interior=8, chunk=1024):
+                  interior=8, chunk=1024, whiten_climb=True):
     """The basin each of `points` lies in: every point climbs to its maximum, and takes the
     basin (`basin`, >= 0, of the known maxima `peaks`) to one of whose maxima the straight path
     dips least. Up to `representatives` maxima stand for a basin, the highest among them, so
@@ -228,7 +289,7 @@ def assign_basins(predict, values, points, peaks, basin, lower, upper, rng, repr
         owner.append(np.full(len(take), c))
     chosen, owner = np.concatenate(chosen), np.concatenate(owner)
     anchors, anchor_height = np.asarray(peaks, float)[chosen], height[chosen]
-    tops = climb(predict, points, lower, upper).astype(float)
+    tops = climb(predict, points, lower, upper, whiten=whiten_climb).astype(float)
     top_height = values(tops)
     labels, dips = np.empty(len(tops), int), np.empty(len(tops))
     for start in range(0, len(tops), chunk):
@@ -584,7 +645,7 @@ def mode_log_evidence(k, *arguments, **options):
 
 
 def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, candidate_barrier,
-                    barrier, min_share, walkers, steps, rng, log=print):
+                    barrier, min_share, walkers, steps, rng, log=print, whiten_climb=True):
     """Step 2 by measured mixing (see the module text). Returns (labels of the walkers, number
     of modes, clouds of the candidate basins, mode of every basin, report)."""
     from scipy.sparse import coo_matrix
@@ -635,7 +696,7 @@ def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, can
         after = chain[origins + lag].reshape(-1, len(lower))
         known = candidate >= 0
         where, dip_to_basin = assign_basins(predict, values, np.concatenate([before, after]), peaks[known],
-                                            candidate[known], lower, upper, rng)
+                                            candidate[known], lower, upper, rng, whiten_climb=whiten_climb)
         memory, counts = _memory(where[:len(before)], where[len(before):], k)
         # what is left of the memory after the whole chain; a basin never met is not mixed with
         left = np.clip(np.nan_to_num(memory, nan=1.0), 0.0, 1.0) ** (len(chain) / lag)
@@ -669,7 +730,8 @@ def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, can
     return labels, int(groups.max()) + 1, clouds, groups, report
 
 
-def cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool_steps=2000, seed=None):
+def cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool_steps=2000, seed=None,
+                 whiten_climb=True):
     """Where the walkers of a chain at `temperature` end when cooled to T = 1 and climbed, and
     the cooled walkers themselves: (summits, walkers), each (walkers, ndim). The first steps of
     posterior_modes, walker for walker with the same seed, without its grouping, sampling and
@@ -683,13 +745,14 @@ def cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool
     down = _ladder(max(float(temperature), 1.0), 1.0, 1.7) if temperature > 1.0 else [1.0]
     at_one = _cool(sampler, beta, start, down, cool_steps)
     sampler.reset()
-    return climb(predict, at_one, lower, upper), np.asarray(at_one, float)
+    return climb(predict, at_one, lower, upper, whiten=whiten_climb), np.asarray(at_one, float)
 
 
 def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0, min_share=0.02,
                     walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print,
                     mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split="walkers",
-                    bridge_ensembles=None, chain_sampler="aies", hmc_iterations=500, hmc_warmup=300):
+                    bridge_ensembles=None, chain_sampler="aies", hmc_iterations=500, hmc_warmup=300,
+                    whiten_climb=True):
     """The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
 
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
@@ -723,7 +786,11 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     as independent HMC chains (sampling/hmc.py), `hmc_iterations` iterations after a warm-up of
     `hmc_warmup` (step size, mass matrix, trajectory length), every iteration stored. The cooling,
     the climbs and the mixing test use AIES either way. The walkers of an HMC chain are independent
-    once the warm-up is over, so the bridge's halves by walker share nothing."""
+    once the warm-up is over, so the bridge's halves by walker share nothing.
+
+    whiten_climb: the walkers climb in coordinates whitened by their own spread (True, the
+    default; acquisition.boost.climb: whitened) or in box units (False; climb: box, as before 7
+    December 2026), see climb. info["climb"] says which was used."""
     from scipy.special import logsumexp
 
     if bridge_split not in ("walkers", "time", "ensembles"):
@@ -749,7 +816,9 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     down = _ladder(max(float(temperature), 1.0), 1.0, 1.7) if temperature > 1.0 else [1.0]
     at_one = _cool(sampler, beta, start, down, cool_steps)
     sampler.reset()
-    peaks = climb(predict, at_one, lower, upper)
+    peaks = climb(predict, at_one, lower, upper, whiten=whiten_climb)
+    climbed = "whitened" if whiten_climb and whitening(np.clip(
+        (np.asarray(at_one, float) - lower) / (upper - lower), 0.0, 1.0)) is not None else "box"
     test = None
     if mixing is None:
         labels, count = find_modes(values, peaks, barrier, min_share)
@@ -758,7 +827,7 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         labels, count, clouds, groups, test = modes_by_mixing(
             predict, values, peaks, at_one, lower, upper, mixing=mixing,
             candidate_barrier=candidate_barrier, barrier=barrier, min_share=min_share,
-            walkers=walkers, steps=steps, rng=rng, log=log)
+            walkers=walkers, steps=steps, rng=rng, log=log, whiten_climb=whiten_climb)
     if count == 0:
         raise NoModeFound(f"no group of the {walkers} cooled walkers reaches min_share ({min_share:g}): no mode found")
     dropped = int(np.count_nonzero(labels < 0))
@@ -851,7 +920,7 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                + (f", {m['stuck_walkers']} walkers stuck" if m["stuck_walkers"] else "")
                if m.get("sampler") == "hmc" else ""))
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
-                       walkers=int(walkers), barrier=float(barrier),
+                       walkers=int(walkers), barrier=float(barrier), climb=climbed,
                        **({} if test is None else {"mixing": test}),
                        **({} if mode_depth is None else {"mode_depth": float(mode_depth), "deep_modes": deep}),
                        **({} if bridge_split == "walkers" else {"bridge_split": bridge_split,

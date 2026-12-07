@@ -1333,7 +1333,8 @@ def run_client(args):
                         target.loglkl, prior_lower, prior_upper, walkers[-max(1, len(walkers) // 10):],
                         cfg.sampling.temperature, walkers=cfg.acquisition.boost.walkers,
                         cool_steps=cfg.acquisition.boost.cool_steps,
-                        seed=None if cfg.seed is None else cfg.seed + 104729 * (iteration + 1))
+                        seed=None if cfg.seed is None else cfg.seed + 104729 * (iteration + 1),
+                        whiten_climb=cfg.acquisition.boost.climb == "whitened")
 
                 chain_search = dict(peaks=chain_summits, cloud=True)
             # The audited network's weights before the audit: with member_combine_sampled: kept an

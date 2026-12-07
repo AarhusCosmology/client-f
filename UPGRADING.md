@@ -13,6 +13,7 @@ manifests when reproducing an older run. [CHANGES.md](CHANGES.md) says what is n
 | `training.weight_decay` | `0.01`: decoupled weight decay of the boost phase's warm-started trainings (1 December 2026); a run continued with this version decays from its next warm-started training | `0` |
 | `training.target_tail` (with `target_tail_boosts: true`) | `1000`: training targets deeper than 1000 x T x ndim / 2 below the best are compressed logarithmically in the arrays the network trains on, in the tempered loop and the boosts (3 December 2026); a run whose training sets hold no such point trains as before, and a run continued with this version compresses from its next training | `null` |
 | `CLIENT_REFUSED_VALUE` (the cluster launcher, `hpc/`) | `auto:0.05`: refused points are left out until more than 5% of an acquisition or boost batch is refused, then they get the median of the design's finite values and are trained on (3 December 2026); a run started before keeps leaving them out | `auto:1` |
+| `acquisition.boost.climb` | `whitened`: the boost's cooled walkers (and the mixing test's and the audit chain search's) climb in coordinates whitened by their own spread (7 December 2026). A boost whose climbs reached their maxima in box units finds the same modes, with fewer walkers left out; on rotated posteriors with very unequal widths it finds a mode where the box-unit climbs found none ([guide](docs/boost.md), "How the walkers climb") | `box` |
 | `derived.outlier_threshold` | `1000`: derived values further than 1000 interquartile ranges from the parameter's median are left out of the derived emulator's training, with a warning (1 December 2026); an emulator with none left out is unchanged | `null` (values beyond single precision are left out all the same) |
 
 These have no setting: the raw predictions are kept when the scalers change, a warm-started training of the boost phase keeps its last weights, the
@@ -51,6 +52,8 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   and `highest_excess` can then say not clear where the climbs alone said clear, and `final_search` gains
   `chain_summits` and `weights_digest`. It makes no true call, and the boost's sampling takes that look's chain. Every
   settled audit's `final_search`, with the chain search or without, now says `stage: settled`.
+- The `search` of `boost_it_N.json` (the mode search's info) gains `climb`: `whitened` or `box`, the climb it used
+  (7 December 2026).
 
 ## What is refused now
 

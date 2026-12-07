@@ -91,6 +91,11 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   the CLOE 44-parameter LambdaCDM and LambdaCDM + m_nu runs and the 49-parameter Planck run, worth 15-20% of the boost
   evaluations; `weight_decay: 0` restores the earlier behaviour.
 - **Which points.** `density_filter` selects posterior candidates by the density-deficit rule ([guide](docs/posterior_density_boost.md)).
+- **How the walkers climb.** The boost's cooled walkers climb to their maxima in coordinates whitened by their own spread
+  (`climb: whitened`, the default since 7 December 2026) instead of in box units. On rotated twisted Gaussians with 40
+  parameters the box-unit climbs ended a median 16 log-units under the maximum, and those runs' boosts dropped 400-500 of
+  512 walkers or found no mode at all; whitened, every climb ends within the barrier at 10 to 160 parameters
+  ([guide](docs/boost.md), "How the walkers climb").
 - **The audit in boost iterations.** `audit.chain` looks where the tempered chain's cooled walkers climb to, and `audit.posterior`
   evaluates cooled walkers and fine-tunes when the network is too high there. With `audit.chain`, the final check after a
   settling fine-tune looks with the chain as well as the climbs (6 December 2026): on a 40-parameter network the climbs
