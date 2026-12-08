@@ -70,9 +70,14 @@ pool and a disjoint reference cloud. When the chains hold too few distinct state
 for that pool and a reference of more than `n_neighbors`, the pool is made smaller,
 so that the reference keeps min(training points, half the states); the log says so
 and the selection record has `pool_factor_requested`, `pool_factor_used` and
-`distinct_states`. If that still leaves no such reference the selector raises an
-error: extend the posterior chains or reduce `acquisition.boost.pool_factor`.
-Larger candidate pools are not guaranteed to fill a density-limited request.
+`distinct_states`. With fewer distinct states than `n` even a pool factor of one
+leaves no such reference; `select_points` then splits the states itself, by the same
+rule, and the record also has `pool_size` and `pool_size_requested` (it does the same
+for an ordinary acquisition from a chain that barely moved, since 8 December 2026).
+Only with no more than 2 `n_neighbors` + 1 distinct states, or a training set of no
+more than `n_neighbors` points, does the selector raise an error: extend the
+posterior chains. Larger candidate pools are not guaranteed to fill a
+density-limited request.
 
 The identity `Z_true/Z_surrogate = mean(exp(true - surrogate))` assumes posterior
 draws. Density-selected rows do not satisfy it. Their report sets

@@ -65,20 +65,32 @@ class PosteriorBoostTests(unittest.TestCase):
         from dataset.acquisition import select_points
         rng=np.random.default_rng(15); data=self.data(rng.normal(size=(1200,2)))
         cloud=rng.normal(size=(3000,2)).astype(np.float32)
-        with self.assertRaises(ValueError):
-            select_points(data,np.sort(cloud,axis=0)[:,None,:],np.zeros((3000,1)),150,1.,20,batch_size=1,
-                          rng=np.random.default_rng(0),exclude_existing=True)
         p,info=select_posterior_boost(data,[cloud],150,seed=5,pool_factor=20)
         self.assertEqual((info['pool_factor_requested'],info['pool_factor_used'],info['distinct_states']),(20,12,3000))
         self.assertGreater(len(p),0)
         self.assertEqual(len(p),len(np.unique(p,axis=0)))
+        # select_points makes the same split by itself since twist_d80_f3 (8 December 2026): the
+        # boost's ordered states with the full pool factor give the same points
+        view=SimpleNamespace(inputs=data.inputs,knn_index=data.knn_index,n_neighbors=data.n_neighbors,
+                             target_temperature=1.)
+        states=cloud[np.lexsort(cloud.T[::-1])]
+        r,info_r=select_points(view,states[:,None,:],np.zeros((3000,1)),150,1.,20,batch_size=1,
+                               rng=np.random.default_rng(5),exclude_existing=True)
+        np.testing.assert_array_equal(p,r)
+        self.assertEqual((info_r['n_reference'],info_r['pool_size'],info_r['pool_size_requested']),(1200,1800,3000))
         # the same cloud with a pool that fits is selected as before: same points, no new keys
         q,info=select_posterior_boost(data,[cloud],150,seed=5,pool_factor=12)
         np.testing.assert_array_equal(p,q)
         self.assertNotIn('pool_factor_used',info)
-        # and fewer distinct states than the request still raises
+        self.assertNotIn('pool_size',info)
+        # fewer distinct states than the request: select_points halves them between pool and
+        # reference, so at most half come back
+        s,info=select_posterior_boost(data,[cloud[:100]],150,seed=5,pool_factor=20)
+        self.assertEqual((info['n_reference'],info['pool_size']),(50,50))
+        self.assertTrue(0<len(s)<=50)
+        # and too few for a reference of more than n_neighbors still raises
         with self.assertRaises(ValueError):
-            select_posterior_boost(data,[cloud[:100]],150,seed=5,pool_factor=20)
+            select_posterior_boost(data,[cloud[:21]],150,seed=5,pool_factor=20)
         # through the boost: the smaller pool is logged and recorded
         from unittest.mock import patch
         from config.config import BoostConfig

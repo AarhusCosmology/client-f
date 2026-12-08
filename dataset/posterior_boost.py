@@ -50,7 +50,9 @@ def select_posterior_boost(dataset, mode_samples, n, *, seed=None, pool_factor=1
     # run's single mode had 198 885 for a pool of 200 000 (n 10 000, pool_factor 20; 25 October
     # 2026) and the selector's error stopped the run. Only where that error would come is the
     # pool made smaller, so that the reference keeps min(training points, half the states);
-    # every other call is the one it was.
+    # every other call is the one it was. select_points makes the same split by itself since
+    # 8 December 2026 (where even a pool factor of one is too large, it records pool_size); the
+    # integer factor here is kept for the selection record.
     distinct=len(np.unique(balanced,axis=0)); n_current=len(dataset.inputs)
     used=pool_factor
     if n_current>dataset.n_neighbors and distinct-min(pool_factor*n,distinct)<=dataset.n_neighbors:

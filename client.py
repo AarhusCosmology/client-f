@@ -1650,6 +1650,12 @@ def run_client(args):
                     f"{acq_metrics['n_reference']}-point reference sample "
                     f"({len(dataset.inputs)} training points)"
                 )
+                if "pool_size_requested" in acq_metrics:
+                    print_master(
+                        f"   the chain holds {n_unique} distinct states, too few for a pool of "
+                        f"{acq_metrics['pool_size_requested']} and a reference sample: the pool "
+                        f"was made {acq_metrics['pool_size']}"
+                    )
                 if len(new_samples) < cfg.acquisition.n_append:
                     print_master(
                         f"Warning: selected only {len(new_samples)}/"

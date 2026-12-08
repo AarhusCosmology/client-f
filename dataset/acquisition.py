@@ -58,14 +58,28 @@ def select_points(dataset, chain, logposts, n_append, mcmc_temperature,
     # q ∝ L^(1/T); drawing them disjointly keeps a pool point from turning up as its
     # own nearest neighbor in the reference index below.
     n_available = int(np.count_nonzero(weights))
-    pool_size = min(pool_factor * n_append, n_available)
+    pool_requested = pool_factor * n_append
+    pool_size = min(pool_requested, n_available)
     n_reference = min(n_current, n_available - pool_size)
+    # A chain that barely moved can hold fewer distinct states than the pool asks for: the
+    # boost's region-confined chain of the 80-parameter twisted Gaussian twist_d80_f3, taken
+    # for an ordinary acquisition after its boost found no mode, had 74 544 for a pool of
+    # 100 000 (acceptance 0.0029; 8 December 2026). The pool took them all and left no
+    # reference sample. Only where the requested pool leaves no more than n_neighbors is it
+    # made smaller, so that the reference keeps min(training points, half the states), as the
+    # posterior boost's density filter does (dataset/posterior_boost.py); every other call
+    # is the one it was.
+    split = n_reference <= n_neighbors < n_current
+    if split:
+        n_reference = min(n_current, n_available // 2)
+        pool_size = min(pool_requested, n_available - n_reference)
     if n_reference <= n_neighbors:
         raise ValueError(
-            f"Only {n_available} chain points carry nonzero weight, leaving "
-            f"{n_reference} for the reference sample after a pool of {pool_size}; "
-            f"at least {n_neighbors + 1} are needed. Lengthen the chain "
-            f"(sampling.n_steps) or lower acquisition.pool_factor."
+            f"Only {n_available} chain points carry nonzero weight and the training set has "
+            f"{n_current}, leaving {n_reference} for the reference sample after a pool of "
+            f"{pool_size}; at least {n_neighbors + 1} are needed, which takes more than "
+            f"{2 * n_neighbors + 1} distinct chain points and {n_neighbors} training points. "
+            f"Lengthen the chain (sampling.n_steps)."
         )
     draw = rng.choice(
         a=len(chain_unique), size=pool_size + n_reference, replace=False, p=weights
@@ -261,5 +275,7 @@ def select_points(dataset, chain, logposts, n_append, mcmc_temperature,
         "n_reference": n_reference,
         "excluded_existing": n_excluded,
     }
+    if split:
+        metrics.update(pool_size=pool_size, pool_size_requested=pool_requested)
 
     return pool[selected_indices], metrics
