@@ -286,6 +286,21 @@ class BoostConfig:
     sampler: str = "aies"
     hmc_iterations: int = 500
     hmc_warmup: int = 300
+    # An HMC chain runs in blocks of hmc_iterations until three checks between its independent
+    # walkers pass (no walker's mean log density an outlier, no memory between the chain's halves,
+    # no common drift; sampling/hmc.py walker_settling), at most this many blocks; only the last
+    # block is kept. 1: one block, as before. On batch 1's 160-parameter F2 network 10 (7 December
+    # 2026) the cooling left walkers in the quartic tails that 500 iterations did not bring in:
+    # ln Z 0.34 low, unseen in the chain's autocorrelation time and acceptance; 3000 iterations
+    # matched a 600 000-step AIES reference.
+    hmc_max_blocks: int = 10
+    # A mode whose HMC warm-up needs more leapfrog steps per iteration than this (from its second
+    # metric window on, or for the chain itself) is run by AIES instead, as with sampler: aies; null:
+    # never. On the axion truth's network 10 (7 December 2026) four modes of 0.03-0.3% of the
+    # evidence, slivers of region next to the main mode, took HMC steps of 0.001 against its 0.17:
+    # 125 leapfrog steps per iteration against 5, none settled, and the boost stalled. The published
+    # networks' modes needed 2-34.
+    hmc_fallback_leapfrog: float | None = 64.0
     # How the cooled walkers climb to their maxima (the boost's mode search, the mixing test and
     # the audit's chain search; sampling/modes.py climb). "whitened" (the default since 7 December
     # 2026): Adam in coordinates whitened by the walkers' own mean and covariance. "box": Adam in
@@ -307,9 +322,14 @@ class BoostConfig:
             raise ValueError("acquisition.boost.sampler must be 'aies' or 'hmc'")
         if d.get("climb", "whitened") not in ("whitened", "box"):
             raise ValueError("acquisition.boost.climb must be 'whitened' or 'box'")
-        if ({"hmc_iterations", "hmc_warmup"} & set(d)) and d.get("sampler", "aies") != "hmc":
-            raise ValueError("acquisition.boost.hmc_iterations and hmc_warmup need acquisition.boost.sampler: hmc")
-        for key, least in (("hmc_iterations", 10), ("hmc_warmup", 20)):
+        if ({"hmc_iterations", "hmc_warmup", "hmc_max_blocks", "hmc_fallback_leapfrog"} & set(d)
+                and d.get("sampler", "aies") != "hmc"):
+            raise ValueError("acquisition.boost.hmc_iterations, hmc_warmup, hmc_max_blocks and hmc_fallback_leapfrog "
+                             "need acquisition.boost.sampler: hmc")
+        limit = d.get("hmc_fallback_leapfrog", 64.0)
+        if limit is not None and (isinstance(limit, (bool, str)) or not float(limit) >= 1):
+            raise ValueError("acquisition.boost.hmc_fallback_leapfrog must be a number of at least 1 or null")
+        for key, least in (("hmc_iterations", 10), ("hmc_warmup", 20), ("hmc_max_blocks", 1)):
             if key in d and (isinstance(d[key], (bool, str, float)) or d[key] is None or int(d[key]) < least):
                 raise ValueError(f"acquisition.boost.{key} must be an integer of at least {least}")
         missing = {"n", "start_iteration"} - set(d)
@@ -367,6 +387,7 @@ class BoostConfig:
                    "balance_floor": lambda v: None if v is None else float(v),
                    "bridge_split": lambda v: v, "bridge_ensembles": lambda v: None if v is None else int(v),
                    "sampler": lambda v: v, "climb": lambda v: v,
+                   "hmc_fallback_leapfrog": lambda v: None if v is None else float(v),
                    "boosts": lambda v: None if v is None else int(v)}
         out = cls(**{k: (special[k](v) if k in special else bool(v) if kinds[k] in (bool, "bool") else
                         float(v) if kinds[k] in (float, "float") else int(v)) for k, v in d.items()})

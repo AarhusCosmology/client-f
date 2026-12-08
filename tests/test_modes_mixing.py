@@ -274,33 +274,46 @@ class Configuration(unittest.TestCase):
         json.dumps(draw["info"])                              # the report must be writable
 
 
+def two_hills(centre, sigma, offset):
+    """A Keras network that is two Gaussian hills in 2D, the second `offset` lower."""
+    inputs = tf.keras.Input(shape=(2,))
+    hills = []
+    for c, s, shift in zip(centre, sigma, (0.0, -offset)):
+        scaled = tf.keras.layers.Dense(2)(inputs)
+        square = tf.keras.layers.Dot(axes=1)([scaled, scaled])
+        hills.append(tf.keras.layers.Dense(1)(square))
+    model = tf.keras.Model(inputs, tf.keras.layers.Maximum()(hills))
+    dense = [layer for layer in model.layers if isinstance(layer, tf.keras.layers.Dense)]
+    for k, (c, s, shift) in enumerate(zip(centre, sigma, (0.0, -offset))):
+        dense[k].set_weights([np.eye(2, dtype=np.float32) / s, (-c / s).astype(np.float32)])
+        dense[2 + k].set_weights([np.array([[-0.5]], np.float32), np.array([shift], np.float32)])
+    return model
+
+
+def saved_run(directory, model, boost):
+    """A run folder with network 3 and the smoke settings, `boost` as its acquisition.boost."""
+    cfg = yaml.safe_load((ROOT / "input/_smoke.yaml").read_text())
+    cfg["sampling"].update(n_walkers=32, n_steps=1500, burn_in=200, thin=1)
+    cfg["acquisition"]["boost"] = boost
+    run = Path(directory) / "run"
+    (run / "trained_models").mkdir(parents=True)
+    (run / "run.yaml").write_text(yaml.safe_dump(cfg))
+    (run / "metadata.json").write_text(json.dumps(dict(parameters=[
+        dict(name=n, label=n, scale=1.0, lower=0.0, upper=1.0, center=0.5, sigma=0.1) for n in ("x", "y")])))
+    model.save(run / "trained_models" / "model_it_3.keras")
+    return run
+
+
 class Command(unittest.TestCase):
     def test_modes_of_a_saved_network(self):
         from sampling.detect import main
 
         centre, sigma, offset = (np.array([0.3, 0.3]), np.array([0.7, 0.7])), (0.04, 0.02), 1.0
-        inputs = tf.keras.Input(shape=(2,))
-        hills = []
-        for c, s, shift in zip(centre, sigma, (0.0, -offset)):
-            scaled = tf.keras.layers.Dense(2)(inputs)
-            square = tf.keras.layers.Dot(axes=1)([scaled, scaled])
-            hills.append(tf.keras.layers.Dense(1)(square))
-        model = tf.keras.Model(inputs, tf.keras.layers.Maximum()(hills))
-        dense = [layer for layer in model.layers if isinstance(layer, tf.keras.layers.Dense)]
-        for k, (c, s, shift) in enumerate(zip(centre, sigma, (0.0, -offset))):
-            dense[k].set_weights([np.eye(2, dtype=np.float32) / s, (-c / s).astype(np.float32)])
-            dense[2 + k].set_weights([np.array([[-0.5]], np.float32), np.array([shift], np.float32)])
+        model = two_hills(centre, sigma, offset)
         np.testing.assert_allclose(model(np.array([[0.3, 0.3], [0.7, 0.7]], np.float32)).numpy().ravel(), [0.0, -offset], atol=1e-4)
-        cfg = yaml.safe_load((ROOT / "input/_smoke.yaml").read_text())
-        cfg["sampling"].update(n_walkers=32, n_steps=1500, burn_in=200, thin=1)
-        cfg["acquisition"]["boost"] = dict(n=10, start_iteration=0, walkers=64, cool_steps=300, steps=2000, components=1, mixing=0.2)
         with tempfile.TemporaryDirectory() as d:
-            run = Path(d) / "run"
-            (run / "trained_models").mkdir(parents=True)
-            (run / "run.yaml").write_text(yaml.safe_dump(cfg))
-            (run / "metadata.json").write_text(json.dumps(dict(parameters=[
-                dict(name=n, label=n, scale=1.0, lower=0.0, upper=1.0, center=0.5, sigma=0.1) for n in ("x", "y")])))
-            model.save(run / "trained_models" / "model_it_3.keras")
+            run = saved_run(d, model, dict(n=10, start_iteration=0, walkers=64, cool_steps=300, steps=2000,
+                                           components=1, mixing=0.2))
             from run.storage import digest
             from sampling import modes as search
 
@@ -331,6 +344,23 @@ class Command(unittest.TestCase):
         self.assertEqual(samples["x0"].shape[1], 2)
         self.assertFalse(report["search"]["mixing"]["pairs"][0]["one_mode"])
         self.assertEqual(report["search"]["mixing"]["threshold"], 0.2)       # the run's own setting, no --mixing given
+        self.assertEqual(report["sampler"], "aies")
+
+    def test_hmc_chains_into_another_folder(self):
+        # --sampler hmc runs each mode's chain by HMC whatever the run's setting; --out keeps the run folder clean.
+        from sampling.detect import main
+
+        centre, sigma, offset = (np.array([0.3, 0.3]), np.array([0.7, 0.7])), (0.04, 0.02), 1.0
+        with tempfile.TemporaryDirectory() as d:
+            run = saved_run(d, two_hills(centre, sigma, offset), dict(n=10, start_iteration=0, walkers=64,
+                                                                      cool_steps=300, components=1))
+            main([str(run), "--seed", "1", "--barrier-only", "--sampler", "hmc", "--out", str(Path(d) / "elsewhere")])
+            report = json.loads((Path(d) / "elsewhere" / "modes_it_3.json").read_text())
+            self.assertFalse((run / "modes").exists())
+        self.assertEqual((report["sampler"], report["search"]["sampler"], len(report["modes"])), ("hmc", "hmc", 2))
+        self.assertTrue(all(m["settled"] for m in report["modes"]))
+        expected = 1.0 / (1.0 + np.exp(-offset) * (sigma[1] / sigma[0]) ** 2)
+        self.assertAlmostEqual(report["modes"][0]["weight"], expected, delta=0.03)
 
 
 if __name__ == "__main__":

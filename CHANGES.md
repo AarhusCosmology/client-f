@@ -56,7 +56,13 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
 - **HMC for the modes' chains (opt-in prototype).** `sampler: hmc` samples each mode's T = 1 chain with the walkers as
   independent HMC chains on the network (dense mass matrix, step size and trajectory length tuned in a warm-up, the
   box's walls reflecting). AIES's autocorrelation time grows as about D^1.35, so its 10 000 steps missed ln Z by 0.17
-  at 80 and by 10 at 160 parameters on twisted Gaussians with exact evidences ([guide](docs/boost_hmc.md)).
+  at 80 and by 10 at 160 parameters on twisted Gaussians with exact evidences. The chain runs in blocks of
+  `hmc_iterations` until three checks between its independent walkers pass (`hmc_max_blocks`, 10): on a 160-parameter
+  network 500 iterations left walkers in the tails and ln Z 0.34 low, which nothing else in the chain's record showed.
+  A mode whose warm-up needs more than `hmc_fallback_leapfrog` (64) leapfrog steps per iteration is run by AIES: in
+  thin slivers of region beside the main mode the step size collapsed and a 22-parameter boost stalled
+  ([guide](docs/boost_hmc.md)). On the networks of real runs (21-24 parameters) HMC did no better than AIES, and on
+  one axion network it missed a tail, so AIES stays the default; HMC is for about 80 parameters and more.
 - **Where the network is believed.** `region` confines chains and searches to where verified boost points reach; `region_quantile`
   makes that reach robust against a far point ([guide](docs/boost_background_region.md)).
 - **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least

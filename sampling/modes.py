@@ -812,7 +812,7 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                     walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print,
                     mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split="walkers",
                     bridge_ensembles=None, chain_sampler="aies", hmc_iterations=500, hmc_warmup=300,
-                    whiten_climb=True):
+                    hmc_max_blocks=10, hmc_fallback_leapfrog=64, whiten_climb=True):
     """The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
 
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
@@ -844,15 +844,28 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     chain_sampler: the sampler of each mode's T = 1 chain (acquisition.boost.sampler). "aies"
     (the default): `steps` steps after steps / 5 of burn-in, every 20th stored. "hmc": the walkers
     as independent HMC chains (sampling/hmc.py), `hmc_iterations` iterations after a warm-up of
-    `hmc_warmup` (step size, mass matrix, trajectory length), every iteration stored. The cooling,
-    the climbs and the mixing test use AIES either way. The walkers of an HMC chain are independent
-    once the warm-up is over, so the bridge's halves by walker share nothing.
+    `hmc_warmup` (step size, mass matrix, trajectory length), every iteration stored. While the
+    walkers fail the checks between them (sampling/hmc.py, walker_settling), they run another
+    `hmc_iterations` and only the last are kept, up to `hmc_max_blocks` such blocks (1: never
+    extended). The cooling, the climbs and the mixing test use AIES either way. The walkers of an
+    HMC chain are independent once the warm-up is over, so the bridge's halves by walker share
+    nothing. hmc_fallback_leapfrog: a mode whose HMC warm-up needs more leapfrog steps per
+    iteration than this (from its second metric window on, or for the chain itself) is run by
+    AIES instead, as with chain_sampler "aies" (the mode's record then has sampler "aies" and
+    hmc_fallback); None: never. On the axion truth's network 10 (22 parameters, 7 December 2026)
+    four modes of 0.03-0.3% of the evidence, each a sliver of region next to the main mode
+    (their means within about 1 sd of its, their widths 0.6-0.8 of its), took a step of 0.001
+    against the main mode's 0.17: 125 leapfrog steps per iteration against 5, 40 times the main
+    mode's time each, and none settled, so their blocks ran to hmc_max_blocks and the boost
+    stalled. The published networks' modes needed 2-34 (one of 0.5% of the evidence, 92).
 
     whiten_climb: the walkers climb in coordinates whitened by their own spread (True, the
     default; acquisition.boost.climb: whitened) or in box units (False; climb: box, as before 7
     December 2026), see climb. info["climb"] says which was used."""
     from scipy.special import logsumexp
 
+    if chain_sampler == "hmc":
+        from sampling.hmc import HMCTooCostly
     if bridge_split not in ("walkers", "time", "ensembles"):
         raise ValueError(f"bridge_split must be 'walkers', 'time' or 'ensembles', not {bridge_split!r}")
     if chain_sampler not in ("aies", "hmc"):
@@ -921,13 +934,16 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
            f"below the highest mode's (acquisition.boost.mode_depth {mode_depth:g})" if deep else "")
         + (f"; each mode's chain in {bridge_ensembles} independent ensembles for the bridge"
            if bridge_split == "ensembles" else "; the bridge halves by time" if bridge_split == "time" else "")
-        + (f"; each mode's chain by HMC ({hmc_iterations} iterations after {hmc_warmup} of warm-up)"
+        + (f"; each mode's chain by HMC ({hmc_iterations} iterations after {hmc_warmup} of warm-up, "
+           f"up to {hmc_max_blocks} blocks until the walkers have settled"
+           + (f"; AIES where HMC needs more than {hmc_fallback_leapfrog:g} leapfrog steps per iteration"
+              if hmc_fallback_leapfrog is not None else "") + ")"
            if chain_sampler == "hmc" else ""))
     regions = Regions(clouds, lower, upper, groups) if count > 1 else None
     sampler, beta, target = _ensemble(predict, lower, upper, walkers, regions,
                                       groups=bridge_ensembles, kind=chain_sampler,
                                       seed=int(rng.integers(2 ** 31)) if chain_sampler == "hmc" else None)
-    modes = []
+    modes, aies = [], None
     for k in range(count):
         cloud = at_one[labels == k]
         in_region = (lambda y, k=k: regions.labels(y) == k) if regions is not None else (lambda y: np.ones(len(y), bool))
@@ -937,15 +953,26 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         target.assign(k)
         start = _fill(own if len(own) else cloud, walkers, lower, upper, in_region, rng)
         chain_started = time.monotonic()
+        used, fallback = sampler, None
         if chain_sampler == "hmc":
-            sampler.run(n_steps=hmc_iterations, initial_positions=start, burn_in=hmc_warmup, progress=False, thin=1)
-        else:
-            sampler.run(n_steps=steps, initial_positions=start, burn_in=max(1, steps // 5), progress=False, thin=20,
-                        chunk_size=5000)
+            try:
+                sampler.run(n_steps=hmc_iterations, initial_positions=start, burn_in=hmc_warmup, progress=False,
+                            thin=1, max_steps=hmc_iterations * max(1, int(hmc_max_blocks)),
+                            max_mean_leapfrog=hmc_fallback_leapfrog)
+            except HMCTooCostly as stop:   # this mode's chain by AIES, as with chain_sampler "aies"
+                fallback = dict(stop.detail, seconds=float(time.monotonic() - chain_started))
+                if aies is None:
+                    aies = _ensemble(predict, lower, upper, walkers, regions, groups=bridge_ensembles)
+                used = aies[0]
+                aies[1].assign(1.0)
+                aies[2].assign(k)
+        if used is not sampler or chain_sampler == "aies":
+            used.run(n_steps=steps, initial_positions=start, burn_in=max(1, steps // 5), progress=False, thin=20,
+                     chunk_size=5000)
         chain_seconds = time.monotonic() - chain_started
-        chain = np.array(sampler.chain())                  # (stored steps, walkers, ndim)
+        chain = np.array(used.chain())                     # (stored steps, walkers, ndim)
         x = chain.reshape(-1, len(lower))
-        f = np.array(sampler.log_prob(), float).reshape(-1)
+        f = np.array(used.log_prob(), float).reshape(-1)
         log_z, spread, efficiency, error = mode_log_evidence(k, x, f, values, inside, lower, upper, components, rng,
                                                              walkers=chain.shape[1], return_error=True,
                                                              split=bridge_split, ensembles=bridge_ensembles,
@@ -955,17 +982,23 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
         modes.append(dict(x=x, f=f, log_evidence=log_z, log_evidence_spread=spread, log_evidence_error=error,
                           efficiency=efficiency,
                           walkers=int(len(cloud)), peak=peak, peak_value=float(values(peak[None])[0]),
-                          acceptance=float(np.mean(sampler.acceptance_fraction().numpy()))))
-        modes[-1].update(max_tau=float(sampler.max_tau), steps=int(steps if chain_sampler == "aies" else hmc_iterations),
+                          acceptance=float(np.mean(used.acceptance_fraction().numpy()))))
+        modes[-1].update(max_tau=float(used.max_tau),
+                         steps=int(hmc_iterations if used is sampler and chain_sampler == "hmc" else steps),
                          chain_walkers=int(walkers), stored_samples=int(len(x)), chain_seconds=float(chain_seconds))
-        if chain_sampler == "hmc":   # max_tau in iterations; the cost in gradients at all walkers
+        if fallback is not None:     # HMC's warm-up gave up on this mode: the chain is AIES's
+            modes[-1].update(sampler="aies", hmc_fallback=fallback)
+        elif chain_sampler == "hmc":   # max_tau in iterations; the cost in gradients at all walkers
             modes[-1].update(sampler="hmc", step_size=float(sampler.step_size),
                              trajectory_length=float(sampler.trajectory_length),
                              leapfrog_per_iteration=sampler.sampling_leapfrog / max(1, hmc_iterations),
                              gradient_evaluations=int(sampler.gradient_evaluations),
                              accept_prob=float(sampler.mean_accept_prob), stuck_walkers=int(sampler.stuck_walkers),
-                             warmup=sampler.warmup)
+                             warmup=sampler.warmup, settled=bool(sampler.settled), settling=sampler.settling,
+                             chain_iterations=int(sampler.sampling_iterations))
     sampler.reset()
+    if aies is not None:
+        aies[0].reset()
     order = np.argsort([-m["log_evidence"] for m in modes], kind="stable")
     modes = [modes[k] for k in order]
     total = logsumexp([m["log_evidence"] for m in modes])
@@ -978,7 +1011,11 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
             + (f"; HMC step {m['step_size']:.3g}, {m['leapfrog_per_iteration']:.1f} leapfrog steps per iteration, "
                f"acceptance {m['accept_prob']:.2f}, max tau {m['max_tau']:.1f} iterations"
                + (f", {m['stuck_walkers']} walkers stuck" if m["stuck_walkers"] else "")
-               if m.get("sampler") == "hmc" else ""))
+               + _settling_note(m) if m.get("sampler") == "hmc" else "")
+            + (f"; by AIES ({m['steps']} steps): HMC's warm-up needed {m['hmc_fallback']['leapfrog_per_iteration']:.0f} "
+               f"leapfrog steps per iteration by its iteration {m['hmc_fallback']['iteration']} (step "
+               f"{m['hmc_fallback']['step_size']:.3g}; at most {m['hmc_fallback']['limit']:g}, "
+               f"acquisition.boost.hmc_fallback_leapfrog)" if "hmc_fallback" in m else ""))
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
                        walkers=int(walkers), barrier=float(barrier), climb=climbed,
                        **({} if test is None else {"mixing": test}),
@@ -987,4 +1024,19 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                                                                "bridge_ensembles": int(bridge_ensembles)}),
                        **({} if chain_sampler == "aies" else {"sampler": chain_sampler,
                                                              "hmc_iterations": int(hmc_iterations),
-                                                             "hmc_warmup": int(hmc_warmup)}))
+                                                             "hmc_warmup": int(hmc_warmup),
+                                                             "hmc_max_blocks": int(hmc_max_blocks),
+                                                             "hmc_fallback_leapfrog": hmc_fallback_leapfrog,
+                                                             "hmc_fallbacks": sum("hmc_fallback" in m for m in modes)}))
+
+
+def _settling_note(mode):
+    """The log's words on an HMC chain's length: nothing when the first block settled."""
+    blocks, last = len(mode["settling"]), mode["settling"][-1]
+    if mode["settled"] and blocks == 1:
+        return ""
+    checks = f"outlier {last['outlier']:.1f}, memory {last['memory']:.2f}, drift {last['drift']:.1f}"
+    if mode["settled"]:
+        return f"; settled in block {blocks} ({mode['chain_iterations']} iterations; {checks})"
+    return (f"; WARNING: the walkers had not settled after {mode['chain_iterations']} iterations ({checks}), "
+            f"the last {mode['steps']} are used")

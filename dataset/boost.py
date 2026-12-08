@@ -101,7 +101,8 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
            {"bridge_split": config.bridge_split, "bridge_ensembles": config.bridge_ensembles}),
         **({} if getattr(config, "sampler", "aies") == "aies" else
            {"chain_sampler": config.sampler, "hmc_iterations": config.hmc_iterations,
-            "hmc_warmup": config.hmc_warmup}),
+            "hmc_warmup": config.hmc_warmup, "hmc_max_blocks": config.hmc_max_blocks,
+            "hmc_fallback_leapfrog": getattr(config, "hmc_fallback_leapfrog", 64.0)}),
         whiten_climb=getattr(config, "climb", "whitened") == "whitened")
     points, predicted, label = [], [], []
     selection = None
@@ -152,7 +153,11 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
                     log_evidence_spread=m["log_evidence_spread"], efficiency=m["efficiency"],
                     walkers=m["walkers"], peak=np.asarray(m["peak"], float).tolist(),
                     peak_value=m["peak_value"], acceptance=m["acceptance"],
-                    mean=m["x"].mean(axis=0).tolist(), std=m["x"].std(axis=0).tolist()) for m in modes]
+                    mean=m["x"].mean(axis=0).tolist(), std=m["x"].std(axis=0).tolist(),
+                    # an HMC chain: whether its walkers settled, after how many iterations in all; a mode that
+                    # HMC gave up on (run by AIES): where and why
+                    **{key: m[key] for key in ("settled", "chain_iterations", "hmc_fallback") if key in m})
+               for m in modes]
     if shares is not None:
         for entry, share in zip(summary, shares):
             entry["share"] = float(share)

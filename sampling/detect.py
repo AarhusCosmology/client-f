@@ -1,4 +1,5 @@
-"""python client.py modes RUN_DIR [-i N] [--mixing M] [--barrier-only] [--tempered-steps S] [--seed S] [--tag T]
+"""python client.py modes RUN_DIR [-i N] [--mixing M] [--barrier-only] [--sampler aies|hmc] [--tempered-steps S]
+                         [--seed S] [--tag T] [--out DIR]
 
 The modes of a saved network's posterior, before deciding to boost or to quote a result: how
 many there are, what separates them, whether a T = 1 chain mixes between them, and their
@@ -14,9 +15,10 @@ memory); --barrier-only uses the fixed barrier of the run's acquisition.boost bl
 (docs/boost_modes_mixing.md). The other settings (walkers, steps, barrier, ...) are the
 run's boost settings, or the defaults when the run has none; with a saved region at or before
 the iteration (a run with acquisition.boost.region), the network is used inside that region,
-as the loop does.
+as the loop does. --sampler chooses each mode's T = 1 chain (acquisition.boost.sampler; the
+run's own by default), with the run's hmc_iterations, hmc_warmup and hmc_max_blocks for "hmc".
 
-Writes RUN_DIR/modes/modes_it_N[_TAG].json (the modes: weight, evidence and its spread, peak,
+Writes RUN_DIR/modes/ (or --out) modes_it_N[_TAG].json (the modes: weight, evidence and its spread, peak,
 mean and standard deviation; the mixing test pair by pair) and .npz (the T = 1 samples of
 every mode, x0, f0, x1, ..., and `weights`: together the posterior, each mode's samples
 carrying its weight).
@@ -41,10 +43,13 @@ def main(argv=None):
                              "(default: the run's acquisition.boost.mixing, else 0.1)")
     parser.add_argument("--barrier-only", action="store_true",
                         help="decide by the fixed barrier, without the mixing test")
+    parser.add_argument("--sampler", choices=("aies", "hmc"),
+                        help="each mode's T = 1 chain (default: the run's acquisition.boost.sampler)")
     parser.add_argument("--tempered-steps", type=int,
                         help="steps of the tempered chain (default: the run's sampling.n_steps)")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--tag", default="", help="suffix for the output names")
+    parser.add_argument("--out", type=Path, help="output directory (default: RUN_DIR/modes)")
     args = parser.parse_args(argv)
     if args.mixing is not None and not 0 < args.mixing < 1:
         parser.error("--mixing must be between 0 and 1")
@@ -60,6 +65,7 @@ def main(argv=None):
     cfg = Config.from_yaml(settings_file(run))
     boost = cfg.acquisition.boost or BoostConfig(n=1, start_iteration=0)
     mixing = args.mixing if args.mixing is not None else boost.mixing if boost.mixing is not None else 0.1
+    chain_sampler = args.sampler or boost.sampler
     iteration = latest_model(run) if args.iteration is None else args.iteration
     seed = cfg.seed if args.seed is None else args.seed
     if seed is not None:                              # before the network is loaded, as it always was
@@ -103,10 +109,14 @@ def main(argv=None):
         **({} if boost.mode_depth is None else {"mode_depth": boost.mode_depth}),
         **({} if boost.bridge_split == "walkers" else
            {"bridge_split": boost.bridge_split, "bridge_ensembles": boost.bridge_ensembles}),
+        **({} if chain_sampler == "aies" else
+           {"chain_sampler": chain_sampler, "hmc_iterations": boost.hmc_iterations,
+            "hmc_warmup": boost.hmc_warmup, "hmc_max_blocks": boost.hmc_max_blocks,
+            "hmc_fallback_leapfrog": boost.hmc_fallback_leapfrog}),
         whiten_climb=boost.climb == "whitened")
 
-    out = run / "modes"
-    out.mkdir(exist_ok=True)
+    out = args.out or run / "modes"
+    out.mkdir(parents=True, exist_ok=True)
     stem = f"modes_it_{iteration}" + (f"_{args.tag}" if args.tag else "")
     arrays = {"weights": np.array([m["weight"] for m in modes]), "names": np.array(names)}
     for k, m in enumerate(modes):
@@ -123,7 +133,11 @@ def main(argv=None):
                     log_evidence_spread=m["log_evidence_spread"],
                     efficiency=m["efficiency"], walkers=m["walkers"], samples=int(len(m["x"])),
                     peak=np.asarray(m["peak"], float).tolist(), peak_value=m["peak_value"],
-                    mean=m["x"].mean(axis=0).tolist(), std=m["x"].std(axis=0).tolist()) for m in modes],
+                    mean=m["x"].mean(axis=0).tolist(), std=m["x"].std(axis=0).tolist(),
+                    max_tau=m.get("max_tau"), chain_seconds=m.get("chain_seconds"),
+                    **{key: m[key] for key in ("settled", "chain_iterations", "gradient_evaluations", "hmc_fallback")
+                       if key in m}) for m in modes],
+        sampler=chain_sampler,
         search=info, seconds=time.monotonic() - started)
     write_json(out / f"{stem}.json", report)
 

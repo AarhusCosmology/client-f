@@ -28,6 +28,11 @@ The sampler:
       - walkers stuck in a steep tail (every trajectory rejected) moved onto other walkers (_reseat).
     Every iteration jitters the trajectory, t = 2 h T with h from a van der Corput sequence in (0, 1); all walkers
     take the same number of leapfrog steps, ceil(t / step size), so the ensemble runs as one batched graph.
+  - the chain's length (`max_steps`): after the n_steps iterations, three checks between the walkers
+    (walker_settling); while any fails, the walkers run another n_steps and the earlier ones become warm-up, up to
+    max_steps in all. On a 160-parameter network the cooling left walkers in a banana's quartic tails that 500
+    iterations did not bring in (ln Z 0.34 low, 7 December 2026); the record of the chain itself (autocorrelation
+    time, acceptance) showed nothing.
 
 The cost of one iteration is its number of leapfrog steps, each one gradient of log_prob_fn at all walkers;
 `gradient_evaluations` counts them (warm-up and probes included).
@@ -64,6 +69,56 @@ def warmup_windows(iterations):
         windows.append((start, end))
         start, width = end, 2 * width
     return windows
+
+
+# A chain is settled when all three statistics of walker_settling are below these (512 walkers: memory 0.22). Under
+# equilibrium, on chains of 200-500 iterations of 64 or 512 walkers with autocorrelation times up to 20 and log
+# densities from Gaussian to a one-parameter chi^2 (synthetic, 7 December 2026), the outlier reached 7.3 with 512
+# walkers (11 once with 64 walkers and 10 independent draws each), the memory 0.15 (0.43 with 64), the drift 3.3.
+SETTLE_OUTLIER = 10.0
+SETTLE_MEMORY_SIGMAS = 5.0
+SETTLE_DRIFT = 5.0
+
+
+def walker_settling(log_prob):
+    """Three checks between the walkers of a chain, log_prob (iterations, walkers). The walkers are independent
+    chains after the warm-up, so in equilibrium their mean log densities are independent draws of one distribution,
+    whatever the autocorrelation time, and none of the checks needs it:
+      - outlier: the walker whose mean is furthest from the walkers' median, in robust standard deviations of the
+        means (1.4826 times their median absolute deviation): a few walkers still out in a tail;
+      - memory: the correlation, across the walkers, of the means of the chain's first and second halves (about
+        0 in equilibrium): walkers that keep their own level, as in a part of the mode the others do not reach;
+      - drift: the mean over the walkers of second-half minus first-half mean, in standard errors from the
+        spread across the walkers: all walkers still moving together.
+    Returns a dict with the three and `settled` (all within SETTLE_OUTLIER, SETTLE_MEMORY_SIGMAS / sqrt(walkers),
+    SETTLE_DRIFT)."""
+    f = np.asarray(log_prob, float)
+    n, m = f.shape
+    if n < 4 or m < 4 or not np.isfinite(f).all():
+        return dict(outlier=float("inf"), memory=float("inf"), drift=float("inf"), settled=False)
+    half = n // 2
+    first, second, whole = f[:half].mean(axis=0), f[half:].mean(axis=0), f.mean(axis=0)
+    deviation = np.abs(whole - np.median(whole))
+    mad = 1.4826 * np.median(deviation)
+    outlier = float(deviation.max() / mad) if mad > 0 else (0.0 if deviation.max() == 0 else float("inf"))
+    spread = np.std(first) * np.std(second)
+    memory = float(np.mean((first - first.mean()) * (second - second.mean())) / spread) if spread > 0 else 0.0
+    difference = second - first
+    error = np.std(difference, ddof=1) / np.sqrt(m)
+    drift = float(difference.mean() / error) if error > 0 else (0.0 if difference.mean() == 0 else float("inf"))
+    settled = outlier <= SETTLE_OUTLIER and memory <= SETTLE_MEMORY_SIGMAS / np.sqrt(m) and abs(drift) <= SETTLE_DRIFT
+    return dict(outlier=outlier, memory=memory, drift=drift, settled=bool(settled))
+
+
+class HMCTooCostly(RuntimeError):
+    """The warm-up stopped because its iterations needed more leapfrog steps than run's max_mean_leapfrog allows.
+    `detail`: the warm-up iteration, the mean leapfrog steps per iteration there, the limit, the step size and the
+    gradient evaluations spent."""
+
+    def __init__(self, detail):
+        super().__init__(f"HMC needed {detail['leapfrog_per_iteration']:.1f} leapfrog steps per iteration (at most "
+                         f"{detail['limit']:g}) by iteration {detail['iteration']} of its warm-up")
+        self.detail = detail
 
 
 class HMCSampler(BaseSampler):
@@ -119,6 +174,9 @@ class HMCSampler(BaseSampler):
         self.stuck_walkers = 0
         self.warmup = {}
         self.probes = []
+        self.settling = []          # walker_settling of every block of the chain
+        self.settled = None
+        self.sampling_iterations = 0  # every block's iterations, the ones that became warm-up included
 
     def _initialize(self, initial_positions):
         positions = np.asarray(initial_positions, dtype=np.float32)
@@ -300,10 +358,22 @@ class HMCSampler(BaseSampler):
 
     # ----- warm-up -----
 
-    def _warmup(self, iterations):
+    def _warmup(self, iterations, max_mean_leapfrog=None):
+        """max_mean_leapfrog: stop with HMCTooCostly when the iterations of a metric window from the second on
+        (the first runs on the starting metric) average more leapfrog steps than this, or the chain's own
+        trajectory would (its length over its step size, at the end)."""
         windows = warmup_windows(iterations)
         ends = [end for _, end in windows]
         self.probes = []
+        leaps, per_window = [], []
+
+        def too_costly(iteration, mean, eps):
+            per_window.append([int(iteration), float(mean)])
+            if max_mean_leapfrog is not None and mean > max_mean_leapfrog:
+                raise HMCTooCostly(dict(iteration=int(iteration), leapfrog_per_iteration=float(mean),
+                                        limit=float(max_mean_leapfrog), step_size=float(eps),
+                                        gradient_evaluations=int(self.gradient_evaluations),
+                                        leapfrog_per_window=per_window))
         eps = self._first_step_size()
         trajectory = self._choose_trajectory(eps)
 
@@ -319,6 +389,7 @@ class HMCSampler(BaseSampler):
         accepts, since, reseated = np.zeros(self.n_walkers, int), 0, []
         for it in range(iterations):
             n_leap = self._leapfrog_steps(eps, trajectory, it)
+            leaps.append(n_leap)
             _, _, _, alpha, accepted = self._iterate(eps, n_leap)
             accepts, since = accepts + accepted, since + 1
             # step size: dual averaging (Hoffman and Gelman 2014, gamma 0.05, t0 10, kappa 0.75)
@@ -338,6 +409,9 @@ class HMCSampler(BaseSampler):
                 reseated.append(int(stuck.sum()))
                 accepts, since = np.zeros(self.n_walkers, int), 0
             if it + 1 in ends:   # a new metric from the window's positions, pooled over every walker that moved
+                k = ends.index(it + 1)
+                if k:            # the cost of a window on a metric of the walkers' own (not the first window's)
+                    too_costly(it + 1, np.mean(leaps[ends[k - 1]: it + 1]), eps)
                 pooled = np.concatenate([row[~stuck] for row in window]).astype(float)
                 n = len(pooled)
                 covariance = np.cov(pooled, rowvar=False)
@@ -350,8 +424,11 @@ class HMCSampler(BaseSampler):
         self.step_size = float(np.exp(dual["log_eps_bar"])) if dual["t"] else eps
         # T once more, measured with the step size the chain will use
         self.trajectory_length = self._choose_trajectory(self.step_size)
+        # the chain's mean leapfrog steps per iteration, ceil(2 h T / step) with h uniform in (0, 1)
+        too_costly(iterations, self.trajectory_length / self.step_size + 0.5, self.step_size)
         self.warmup = dict(iterations=int(iterations), windows=[[int(a), int(b)] for a, b in windows],
                            step_size=self.step_size, trajectory_length=self.trajectory_length,
+                           leapfrog_per_window=per_window,
                            last_accept=float(np.mean([a for a, *_ in history[-max(1, iterations // 10):]])),
                            probes=self.probes, reseated=reseated, gradient_evaluations=int(self.gradient_evaluations))
 
@@ -371,20 +448,49 @@ class HMCSampler(BaseSampler):
 
     # ----- the BaseSampler interface -----
 
-    def run(self, n_steps, initial_positions=None, burn_in=0, progress=False, thin=1, chunk_size=None):
+    def run(self, n_steps, initial_positions=None, burn_in=0, progress=False, thin=1, chunk_size=None,
+            max_steps=None, max_mean_leapfrog=None):
         """n_steps iterations after a warm-up of burn_in iterations (step size, mass matrix, trajectory length);
         every thin-th iteration stored. Without a warm-up the metric is the walkers' covariance, the step size is
-        found by a probe, and T is the starting trajectory length."""
+        found by a probe, and T is the starting trajectory length.
+
+        max_steps: while walker_settling fails on the stored chain, the walkers run another n_steps iterations
+        and only those are kept, until it passes or max_steps iterations have run in all (`settling` has every
+        block's checks, `settled` the last one's verdict). None: one block, checked but never extended.
+
+        max_mean_leapfrog: the warm-up stops with HMCTooCostly once the iterations of a metric window, from the
+        second window on, average more leapfrog steps than this, or the chain's trajectory would at the end of the
+        warm-up (`warmup["leapfrog_per_window"]` has each: [iteration, mean]). None: no limit; no check either
+        without a warm-up. Against a hard wall that is not the box's (another mode's region, sampling/modes.py)
+        the step size can collapse: on a 22-parameter axion network four small modes, each a sliver of region next
+        to the main mode, took a step of 0.001 against the main mode's 0.17 and 125 leapfrog steps per iteration
+        (7 December 2026)."""
         if initial_positions is not None:
             self._initialize(initial_positions)
         if self._pos is None:
             raise ValueError("Sampler not initialized. Provide initial_positions.")
         if burn_in:
-            self._warmup(int(burn_in))
+            self._warmup(int(burn_in), max_mean_leapfrog)
         elif self.step_size is None:
             self.probes = []
             self.step_size = self._first_step_size()
             self.trajectory_length = self._choose_trajectory(self.step_size)
+        n_steps = int(n_steps)
+        limit = n_steps if max_steps is None else max(n_steps, int(max_steps))
+        self.settling, self.sampling_iterations = [], 0
+        while True:
+            self._block(n_steps, thin, offset=self.sampling_iterations)
+            self.sampling_iterations += n_steps
+            check = walker_settling(self._log_prob[: self._n_rows])
+            self.settling.append(dict(check, iterations=int(self.sampling_iterations)))
+            self.settled = check["settled"]
+            if self.settled or self.sampling_iterations + n_steps > limit:
+                break
+        if self._n_rows > 1:
+            self._max_tau = float(np.max(integrated_time(self._chain[: self._n_rows], thin=max(1, int(thin)))))
+
+    def _block(self, n_steps, thin, offset=0):
+        """n_steps iterations of the chain, every thin-th stored (the chain so far is replaced)."""
         thin = max(1, int(thin))
         n_rows = (n_steps + thin - 1) // thin
         self._chain = np.empty((n_rows, self.n_walkers, self.ndim), dtype=np.float32)
@@ -393,7 +499,7 @@ class HMCSampler(BaseSampler):
         accept_count = np.zeros(self.n_walkers, int)
         alpha_sum, leap = 0.0, 0
         for it in range(int(n_steps)):
-            n_leap = self._leapfrog_steps(self.step_size, self.trajectory_length, it)
+            n_leap = self._leapfrog_steps(self.step_size, self.trajectory_length, offset + it)
             leap += n_leap
             _, _, _, alpha, accepted = self._iterate(self.step_size, n_leap)
             accept_count += accepted
@@ -408,8 +514,6 @@ class HMCSampler(BaseSampler):
         self.mean_accept_prob = alpha_sum / max(1, int(n_steps))
         # walkers that hardly moved in the chain: a warning, nothing is changed after the warm-up
         self.stuck_walkers = int(np.sum(accept_count < 0.05 * max(1, int(n_steps))))
-        if self._n_rows > 1:
-            self._max_tau = float(np.max(integrated_time(self._chain[: self._n_rows], thin=thin)))
 
     def chain(self, discard=0, thin=1):
         return self._chain[discard: self._n_rows: thin]
