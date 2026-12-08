@@ -35,7 +35,8 @@ for basins that never exchange a walker and 0 for basins that exchange them free
 measured at half the chain's length and squared (what is left after the whole chain); basins
 whose memory is at most `mixing` are merged. The chain, the walkers and the number of steps
 are the ones the modes will be sampled with, so the answer is about them. Where a walker is, is
-decided by letting it climb: it is in the basin of the maximum it reaches.
+decided by letting it climb: it is in the basin of the highest maximum the point it reaches is
+joined to, the rule by which the candidate basins place a stalled climb (assign_basins).
 """
 
 import time
@@ -74,7 +75,7 @@ BOX_RATES = (0.01, 1e-4)        # Adam's step in box units, first and last
 WHITENED_RATES = (0.3, 1e-5)    # in units of the climbing points' own spread
 
 
-def climb(predict, points, lower, upper, steps=600, rates=None, whiten=False):
+def climb(predict, points, lower, upper, steps=600, rates=None, whiten=False, frame=None):
     """The local maximum each point climbs to: Adam, projected onto the box, the step shrinking
     from rates[0] to rates[1]; the highest point visited is returned.
 
@@ -83,6 +84,8 @@ def climb(predict, points, lower, upper, steps=600, rates=None, whiten=False):
     the mean and covariance of the points in box units, rates WHITENED_RATES (in units of that
     spread) unless given; after each step the point is put back into the box and v follows it.
     With fewer than 2 (ndim + 1) points the climb is in box units (whitening() says when).
+    frame: (mean, lower Cholesky factor) in box units to whiten by instead of the points' own
+    spread (the mixing test's within-basin frame, within_basin_frame); implies whiten.
 
     Why whitened (acquisition.boost.climb, the default since 7 December 2026): Adam scales each
     box coordinate on its own, and cannot follow a posterior whose widths differ by orders of
@@ -102,7 +105,8 @@ def climb(predict, points, lower, upper, steps=600, rates=None, whiten=False):
 
     lower, width = np.asarray(lower, float), np.asarray(upper, float) - np.asarray(lower, float)
     start = np.clip((np.asarray(points, float) - lower) / width, 0.0, 1.0)
-    frame = whitening(start) if whiten else None
+    if frame is None:
+        frame = whitening(start) if whiten else None
     if rates is None:
         rates = BOX_RATES if frame is None else WHITENED_RATES
     lo_t, width_t = tf.constant(lower, tf.float32), tf.constant(width, tf.float32)
@@ -164,6 +168,31 @@ def whitening(start, floor=1e-10):
         return None
 
 
+def within_basin_frame(points, labels, lower, upper, floor=1e-10):
+    """(mean, lower Cholesky factor) in box units of the spread of `points` about the mean of
+    their own basin (`labels`, -1: left out), pooled over the basins: the frame climb() whitens
+    by in the mixing test. The points' own spread, which whitening() takes, is set by the
+    distance between the modes when there are several; a climb whose first steps are a fraction
+    of that is thrown from one mode into the other (on a 16-parameter SINU network about 5% of
+    the climbs, 8 December 2026). None when there are too few points or the covariance is not
+    positive definite (whitening()'s rule)."""
+    lower, width = np.asarray(lower, float), np.asarray(upper, float) - np.asarray(lower, float)
+    u = np.clip((np.asarray(points, float) - lower) / width, 0.0, 1.0)
+    labels = np.asarray(labels)
+    keep = labels >= 0
+    u, labels = u[keep], labels[keep]
+    n, ndim = u.shape
+    groups = np.unique(labels)
+    if n - len(groups) < 2 * (ndim + 1):
+        return None
+    centred = np.concatenate([u[labels == g] - u[labels == g].mean(axis=0) for g in groups])
+    covariance = centred.T @ centred / (n - len(groups))
+    try:
+        return u.mean(axis=0), np.linalg.cholesky(covariance + floor * np.eye(ndim))
+    except np.linalg.LinAlgError:
+        return None
+
+
 def _paths(values, points, interior):
     """f at the points, and for every pair (i, j) the lowest value on the straight path between."""
     points = np.asarray(points, float)
@@ -209,12 +238,13 @@ def find_modes(values, points, barrier, min_share=0.02, interior=8):
     return np.where(top, relabel[raw], -1), len(kept)
 
 
-def find_basins(values, points, barrier, interior=8):
+def find_basins(values, points, barrier, interior=8, return_maxima=False):
     """The candidate basins of the mixing test: `points` (local maxima) grouped as in find_modes
     with a low `barrier`, but nothing is dropped. A stalled climb goes to the basin of the
     highest point it is joined to (it lies on that hill; left out of the grouping, it cannot
     join two hills). Returns (labels 0, 1, ... by size, number of basins, dips): dips[a, b]
-    is the smallest dip found on a straight path between a maximum of a and one of b."""
+    is the smallest dip found on a straight path between a maximum of a and one of b; with
+    return_maxima also which of `points` are maxima (not stalled climbs), for assign_basins."""
     points = np.asarray(points, float)
     n = len(points)
     f, i, j, lowest = _paths(values, points, interior)
@@ -243,7 +273,7 @@ def find_basins(values, points, barrier, interior=8):
     np.minimum.at(dips, (label[i[maxima]], label[j[maxima]]), dip[maxima])
     dips = np.minimum(dips, dips.T)
     np.fill_diagonal(dips, 0.0)
-    return label, len(order), dips
+    return (label, len(order), dips) + ((top,) if return_maxima else ())
 
 
 def mixing_memory(labels, lag, basins=None):
@@ -272,24 +302,50 @@ def _memory(before, after, k):
 
 
 def assign_basins(predict, values, points, peaks, basin, lower, upper, rng, representatives=48,
-                  interior=8, chunk=1024, whiten_climb=True):
-    """The basin each of `points` lies in: every point climbs to its maximum, and takes the
-    basin (`basin`, >= 0, of the known maxima `peaks`) to one of whose maxima the straight path
-    dips least. Up to `representatives` maxima stand for a basin, the highest among them, so
-    that a long ridge is not judged from its summit alone. Returns (labels, dips): the dip to
-    the chosen basin, large when the point is on a hill none of the known maxima is on."""
+                  interior=8, chunk=1024, whiten_climb=True, maxima=None, barrier=1.0, frame=None):
+    """The basin each of `points` lies in: every point climbs, and is placed by the rule
+    find_basins places a stalled climb by. It takes the basin (`basin`, >= 0, of the known
+    `peaks`) of the highest maximum it is joined to: the straight path from it to that maximum
+    dips no more than `barrier` (the candidate barrier) under the lower of the two ends. Joined
+    to none, it takes the basin of the maximum to which the path dips least. Up to
+    `representatives` maxima stand for a basin, the highest among them, so that a long ridge is
+    not judged from its summit alone. maxima: which of `peaks` are maxima (find_basins(...,
+    return_maxima=True)); stalled climbs among the peaks do not stand for a basin (one that
+    has nothing else keeps its highest point). frame: whiten the climbs by this frame
+    (within_basin_frame) instead of the points' own spread. Returns (labels, dips): the dip to the maximum
+    chosen, at least 0, over `barrier` when the point is on a hill none of the known maxima is
+    on.
+
+    Before 8 December 2026 every peak stood for its basin and the basin was the one with the
+    smallest dip, counted from the lower end and not clipped at 0. A path from a summit down to
+    a stalled climb far down a slope never falls under that climb, so its "dip" is negative,
+    and the basin holding the lowest stalled climb took nearly every position: on a 22-parameter
+    axion network (H0WC comb) only 21% of the basins' own maxima were placed in their own
+    basin, one basin of 43 cooled walkers took 6704 of 8192 positions, basins that got none had
+    no measured memory ("0 of 0 walker positions") and stayed separate modes, 4 in all. With
+    this rule 98.6% of the peaks (all the maxima) are placed in their own basin, and the same
+    chain mixed the 20 basins into one mode."""
     count = int(basin.max()) + 1
-    chosen, owner = [], []
+    peaks = np.asarray(peaks, float)
     height = values(peaks)
+    stands = np.ones(len(peaks), bool) if maxima is None else np.asarray(maxima, bool)
+    chosen, owner = [], []
     for c in range(count):
         members = np.flatnonzero(basin == c)
+        if not len(members):
+            continue
+        if stands[members].any():
+            members = members[stands[members]]
+        else:                    # stalled climbs only: the highest stands for the basin
+            members = members[[np.argmax(height[members])]]
         take = members if len(members) <= representatives else np.unique(np.r_[
             members[np.argmax(height[members])], rng.choice(members, representatives - 1, replace=False)])
         chosen.append(take)
         owner.append(np.full(len(take), c))
     chosen, owner = np.concatenate(chosen), np.concatenate(owner)
-    anchors, anchor_height = np.asarray(peaks, float)[chosen], height[chosen]
-    tops = climb(predict, points, lower, upper, whiten=whiten_climb).astype(float)
+    anchors, anchor_height = peaks[chosen], height[chosen]
+    tops = climb(predict, points, lower, upper, whiten=whiten_climb,
+                 frame=frame if whiten_climb else None).astype(float)
     top_height = values(tops)
     labels, dips = np.empty(len(tops), int), np.empty(len(tops))
     for start in range(0, len(tops), chunk):
@@ -298,12 +354,13 @@ def assign_basins(predict, values, points, peaks, basin, lower, upper, rng, repr
         for t in np.linspace(0.0, 1.0, interior + 2)[1:-1]:
             path = block[:, None, :] + t * (anchors[None] - block[:, None, :])
             lowest = np.minimum(lowest, values(path.reshape(-1, path.shape[2])).reshape(len(block), -1))
-        dip = np.minimum(top_height[start:start + chunk, None], anchor_height[None]) - lowest
-        best = np.full((len(block), count), np.inf)
-        for c in range(count):
-            best[:, c] = dip[:, owner == c].min(axis=1)
-        labels[start:start + chunk] = best.argmin(axis=1)
-        dips[start:start + chunk] = best.min(axis=1)
+        # the dip under the lower end, at least 0 (the ends are on the path too)
+        dip = np.maximum(np.minimum(top_height[start:start + chunk, None], anchor_height[None]) - lowest, 0.0)
+        joined = dip <= barrier
+        pick = np.where(joined.any(axis=1), np.argmax(np.where(joined, anchor_height[None], -np.inf), axis=1),
+                        dip.argmin(axis=1))
+        labels[start:start + chunk] = owner[pick]
+        dips[start:start + chunk] = dip[np.arange(len(block)), pick]
     return labels, dips
 
 
@@ -651,7 +708,7 @@ def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, can
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
-    basin, n_basins, dips = find_basins(values, peaks, candidate_barrier)
+    basin, n_basins, dips, maxima = find_basins(values, peaks, candidate_barrier, return_maxima=True)
     sizes = np.bincount(basin, minlength=n_basins)
     large = sizes >= max(2, min_share * len(peaks))
     # A group too small to stand for itself joins the large basin with the lowest barrier to it
@@ -696,7 +753,10 @@ def modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, can
         after = chain[origins + lag].reshape(-1, len(lower))
         known = candidate >= 0
         where, dip_to_basin = assign_basins(predict, values, np.concatenate([before, after]), peaks[known],
-                                            candidate[known], lower, upper, rng, whiten_climb=whiten_climb)
+                                            candidate[known], lower, upper, rng, whiten_climb=whiten_climb,
+                                            maxima=maxima[known], barrier=candidate_barrier,
+                                            frame=within_basin_frame(at_one[candidate >= 0], candidate[candidate >= 0],
+                                                                     lower, upper) if whiten_climb else None)
         memory, counts = _memory(where[:len(before)], where[len(before):], k)
         # what is left of the memory after the whole chain; a basin never met is not mixed with
         left = np.clip(np.nan_to_num(memory, nan=1.0), 0.0, 1.0) ** (len(chain) / lag)

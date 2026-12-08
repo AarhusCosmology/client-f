@@ -310,6 +310,17 @@ targets; read [docs/target_tail.md](docs/target_tail.md). Keep these:
 * A walker's basin is the one it climbs to (`assign_basins`), not the nearest fitted Gaussian.
   A Gaussian fitted to the few walkers of a small basin in 58 dimensions gave the basin away
   (memory 0.00 on basins that exchanged almost nothing, measured).
+* A climbed position is placed by `find_basins`' own rule: the basin of the highest maximum it
+  is joined to within `candidate_barrier`. Dips are counted from the lower end and never below
+  0, and stalled climbs do not stand for a basin. Until 8 December 2026 the smallest unclipped
+  dip decided, and the basin holding the lowest stalled climb took nearly every position (the
+  basins' own maxima: 21% placed in their own basin on a 22-parameter axion network), so that
+  basins never met stayed separate modes. Check that the peaks themselves come back to their
+  own basins (`tests/test_modes_mixing.py`) when the rule is changed.
+* Those climbs are whitened by the spread within the candidate basins (`within_basin_frame`),
+  not by the positions' own spread: with two modes that is the distance between them, and on a
+  16-parameter SINU network about 5% of the climbs were thrown across (memory 0.40 where it is
+  0.96). Check a real two-mode network's memory when the climb is changed.
 * Memory is P(A later | A before) - P(A later | B before) among walkers in A or B later,
   half a chain apart, squared. Counting crossings or the share of walkers that moved depends
   on the basins' weights; the memory does not (2% to 50% tested).

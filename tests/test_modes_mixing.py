@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from config.config import BoostConfig
 from dataset.boost import draw_boost
 from sampling.modes import (Regions, as_numpy, assign_basins, find_basins, find_modes, mixing_memory,
-                            posterior_modes)
+                            posterior_modes, whitening, within_basin_frame)
 
 QUIET = lambda *_: None
 
@@ -90,6 +90,58 @@ class Basins(unittest.TestCase):
         got, dip = assign_basins(predict, self.values, np.concatenate([left, right]).astype(np.float32), self.maxima, labels, lower, upper, rng)
         np.testing.assert_array_equal(got, np.r_[np.zeros(40, int), np.ones(40, int)])
         self.assertLess(dip.max(), 0.1)
+
+    def test_a_low_stalled_climb_does_not_take_the_positions_of_another_hill(self):
+        # 8 December 2026: a climb that stalled far down the outer slope of the left hill (under the saddle) is in
+        # the left basin. The straight path from the right hill down to it never falls under it, so its dip,
+        # counted from the lower end, was negative (-2.1 to -2.9 here) and the old rule placed all 40 of the right
+        # hill's positions in the left basin.
+        predict = two_gaussians(self.ndim, self.half, second=0.3)     # the left peak the higher
+        values = as_numpy(predict)
+        stalled = np.zeros((1, self.ndim)); stalled[0, 0] = -self.half - 4.5
+        points = np.concatenate([self.maxima, stalled])
+        labels, count, _, maxima = find_basins(values, points, barrier=1.0, return_maxima=True)
+        self.assertEqual(count, 2)
+        self.assertEqual(labels[42], 0)
+        self.assertTrue(maxima[:42].all() and not maxima[42])
+        rng = np.random.default_rng(5)
+        left = rng.normal(size=(40, self.ndim)); left[:, 0] -= self.half
+        right = rng.normal(size=(40, self.ndim)); right[:, 0] += self.half
+        positions = np.concatenate([left, right]).astype(np.float32)
+        lower, upper = box(self.ndim)
+        for given in (maxima, None):        # the rule alone suffices; the maxima keep the stalled climb out
+            got, dip = assign_basins(predict, values, positions, points, labels, lower, upper, rng, maxima=given)
+            np.testing.assert_array_equal(got, np.r_[np.zeros(40, int), np.ones(40, int)])
+            self.assertTrue(np.all(dip >= 0.0) and dip.max() < 0.1)
+        # the peaks themselves, placed where they are (no climb), each in its own basin
+        with mock.patch("sampling.modes.climb", lambda predict, x, lower, upper, **_: np.asarray(x, np.float32)):
+            own, _ = assign_basins(predict, values, points.astype(np.float32), points, labels, lower, upper, rng,
+                                   maxima=maxima)
+        np.testing.assert_array_equal(own, labels)
+
+    def test_the_climbs_are_whitened_by_the_spread_within_the_basins(self):
+        # 8 December 2026: whitened by all the positions, whose spread on a two-mode network is set by the
+        # distance between the modes, about 5% of the mixing test's climbs on a 16-parameter SINU network were
+        # thrown into the other mode (memory 0.40 where box-unit climbs give 0.96).
+        rng = np.random.default_rng(6)
+        left = rng.normal(size=(300, self.ndim)); left[:, 0] -= self.half
+        right = rng.normal(size=(200, self.ndim)); right[:, 0] += self.half
+        points = np.concatenate([left, right])
+        labels = np.r_[np.zeros(300, int), np.ones(200, int)]
+        lower, upper = box(self.ndim)
+        mean, factor = within_basin_frame(points, labels, lower, upper)
+        sd = np.sqrt(np.diag(factor @ factor.T)) * 24.0          # back to parameter units (box width 24)
+        np.testing.assert_allclose(sd, 1.0, atol=0.1)             # each mode's own width
+        everything = whitening((points - lower) / 24.0)
+        self.assertGreater(np.sqrt((everything[1] @ everything[1].T)[0, 0]) * 24.0, 3.5)   # the modes' distance
+        self.assertIsNone(within_basin_frame(points[:6], labels[:6], lower, upper))      # too few points
+        # left-out walkers (-1) do not count; the positions are placed as before with the frame
+        self.assertIsNotNone(within_basin_frame(points, np.where(np.arange(500) % 7, labels, -1), lower, upper))
+        values = as_numpy(two_gaussians(self.ndim, self.half))
+        basins, _, _, maxima = find_basins(values, self.maxima, barrier=1.0, return_maxima=True)
+        got, _ = assign_basins(two_gaussians(self.ndim, self.half), values, points.astype(np.float32), self.maxima,
+                               basins, lower, upper, rng, maxima=maxima, frame=(mean, factor))
+        np.testing.assert_array_equal(got, labels)
 
     def test_a_stalled_climb_does_not_join_two_hills(self):
         saddle = np.zeros((1, self.ndim))                   # midway: joined to both, far under both

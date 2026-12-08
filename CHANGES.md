@@ -40,6 +40,11 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   ([guide](docs/boost.md)).
 - **What counts as a mode.** `mixing` decides by measured mixing in place of a fixed barrier; `mode_depth` leaves out modes far
   below the highest; `balance_floor` gives very light modes less than an equal share ([guide](docs/boost_modes_mixing.md)).
+  Since 8 December 2026 the test places the chain's positions by the rule that forms its candidate basins; before, a basin
+  holding a climb that stalled low on a slope took nearly every position, and basins the chain was never seen in stayed
+  separate modes (up to 19 on an axion network, most of the boost's points on slivers of the main mode). Its climbs are
+  whitened by the spread within the candidate basins, not across them, which on a two-mode SINU network had thrown about
+  5% of them into the other mode (memory 0.40 where it is 0.96).
 - **The modes' evidences.** Each is bridged between the mode's chain and a Gaussian mixture fitted to the other half of the
   chain's walkers, with its standard error, `log_evidence_error`. `bridge_split: ensembles` runs the chain as independent
   ensembles and bridges half of them against the others, which removes a small low bias from the coupling of one

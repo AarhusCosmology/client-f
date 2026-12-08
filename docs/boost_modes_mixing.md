@@ -45,8 +45,10 @@ T = 1 and every walker climbs to its local maximum. Then, in place of the groupi
    `steps` is started on the cooled walkers and left free in the whole box.
 4. **Where the walkers are.** At eight times in the first half of the chain, and half a chain
    later, every walker's position is given a basin by letting it climb: it is in the basin of
-   the maximum it reaches (the basin to one of whose maxima the straight path from there dips
-   least; up to 48 maxima stand for a basin).
+   the highest maximum the point it reaches is joined to (the straight path between them dips
+   less than `candidate_barrier` under the lower end), as step 1 places a stalled climb; joined
+   to none, in the basin of the maximum to which the path dips least. Up to 48 maxima stand for
+   a basin; climbs that stalled do not (see "Placing the positions" below).
 5. **Memory.** For two basins A and B, among the walkers found in A or B at the later time,
 
        memory = P(in A later | in A before) - P(in A later | in B before).
@@ -183,6 +185,59 @@ On the real SINU network both rules find the two modes, in both runs.
 - **Memory.** 0.99 in one run and 0.89 in the other, 9 and 62 positions of 4096 having
   changed basin. Probably these are walkers on the shoulder, which can go either way (not
   checked). Both values are far from the threshold.
+
+### Placing the positions (8 December 2026)
+
+Until 8 December 2026 step 4 placed a climbed position in the basin with the smallest dip to one
+of its peaks, counted from the lower end of the straight path and not clipped at 0, and every
+peak of a basin could stand for it, climbs that had stalled on a slope included. A path from a
+summit down to a stalled climb far down a slope never falls under that climb, so its "dip" is
+negative, and the basin holding the lowest stalled climb took nearly every position. Basins
+that then got no position had no measured memory with any other ("0 of 0 walker positions half
+a chain apart had changed basin"), counted as 1, and stayed separate modes.
+
+Found on the axion monodromy truth of the H0WC high part (22 parameters, the comb in omega;
+network 10 of a branch at `min_share: 0.005`, 20 candidate basins from 512 cooled walkers;
+`work/dimension-scaling/hmc_note.md` of the study), with the network only:
+
+| | the basins' own peaks placed in their own basin | positions in the largest share | modes |
+|---|---|---|---|
+| before | 21% (the maxima among them: 21%) | 6704 of 8192, in a basin of 43 walkers | 4 |
+| now | 98.6% (the maxima: 100%) | 2698 of 8192, in the basin of 158 walkers | 1 |
+
+The basin that took the positions held a stalled climb 17 log-units under its summit; the
+dip to the basin chosen had a median of -1.5 and went down to -7. Now every basin is met in proportion to its
+walkers, and the free chain mixes all twenty into one mode, the answer of the same boosts on
+the CLiENT of 1 December (one mode in all but one boost of each seed: there too most
+verdicts rested on fewer than 20 positions, but every basin was merged with the one that took
+them, which hid the fault). On the branches of 7 December (ten
+boosts each, two seeds) the boosts from network 10 on had 2 to 19 modes, nearly all slivers of
+the main one under 1% of the evidence, and with the same number of points for each mode the
+main mode, with 76% to 99% of the posterior, got 255 to 792 of each boost's 10 000 points.
+
+The climbs of step 4 are whitened (`acquisition.boost.climb: whitened`, the default since 7
+December 2026), and until 8 December they were whitened by the spread of the positions
+themselves. With two modes that spread is set by the distance between them, Adam's first steps
+are a fraction of it in every direction, and a climb can be thrown from one mode into the other:
+each such climb counts as a crossing. They are now whitened by the spread of the cooled walkers
+about the mean of their own candidate basin, pooled over the basins (`within_basin_frame`), which
+for one mode is the frame as before. On the real SINU network 15 of the table above (16
+parameters; the same 20 000-step tempered chain and seed in the rows of 8 December, the 7 October
+pair from tempered chains of 100 000 and 20 000 steps):
+
+| the climbs of step 4 | memory | positions that changed basin | weights |
+|---|---|---|---|
+| 7 October, box units | 0.99, 0.89 (two chains) | 9, 62 of 4096 | 85.3/14.7, 86.3/13.7 |
+| whitened by all the positions, the old placement | 0.33 | 562 of 4096 | 85.8/14.2 |
+| whitened by all the positions, the new placement | 0.40 | 441 of 4096 | 86.0/14.0 |
+| box units, the new placement | 0.96 | 21 of 4096 | 86.1/13.9 |
+| whitened within the basins, the new placement (now) | 0.96 | 16 of 4096 | 86.3/13.7 |
+
+The decision was two modes in every row; with the climbs whitened by all the positions its
+margin over `mixing: 0.1` had shrunk from 0.9 to 0.3, which a pair of real modes at more
+parameters could have lost. Axion network 10 with both changes: one mode of 20 candidate
+basins, ln Z -2907.169 +- 0.014, as with the placement alone (before both: four modes, -2907.202 +-
+0.009, from AIES and HMC chains).
 
 ## Reading the log
 
