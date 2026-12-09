@@ -5,6 +5,7 @@ convergence:
   metric: tempered_batch_scatter   # the criterion described here
   threshold: 1.2                   # in units of sampling.temperature; 1.2 when left out
   consecutive: 2                   # networks running below it; 2 when left out
+  # refused_floor: true            # opt-in: finite values at or below the refused value are left out (below)
   max_iterations: 30
 ```
 
@@ -45,6 +46,41 @@ converged: network N is the first trained on both batches.
   network 3 and 26.9 at network 4.
 - **Refused and non-finite points** are not in the scatter (as in the line the loop prints).
   A batch without a recorded error counts as not below the threshold.
+- **Finite values at or below the refused value** are in the scatter unless
+  `refused_floor: true` (next section).
+
+## Finite values below the refused value (`refused_floor`)
+
+The scatter is a standard deviation, so one point decides it when its error is large enough:
+with 3000 points and T = 7, a single batch point whose true value is 460 below the network's
+puts the scatter above 1.2 T. A batch point is one the network places near its own maximum, so
+this happens whenever the network is wrong by that much at one point of the batch, which is
+what the criterion is there to see. However, where the likelihood falls to finite values far
+below everything else, a few such points can keep a loop from converging for as long as it
+runs. In one run of the H0 advent calendar (thawing quintessence, 23 parameters, December
+2026) the batches kept holding finite points 10^5 to 7.5 x 10^5 below the peak, at the bounds
+of H0 and ln A. The scatter was above 100 T in 17 of 30 batches, the loop never met the
+criterion in 27 hours, and the boosts were started by hand at network 30. The batches without
+such points were at 0.9 to 1.3 T from network 18 on. (Numbers from the report on those runs
+of 8 December 2026.)
+
+The launcher of real runs gives a point the likelihood refuses a fixed value, the median of
+the design's finite values by default (`hpc/refused.py`), and such points are left out of the
+scatter. A finite value below that one says no more about the posterior than a refused point
+does. With `refused_floor: true` a finite true value at or below the refused value is
+therefore left out of the held-out error as well, and the line the loop prints counts them:
+"... at 2995 points, 5 left out (3 of them finite, at or below the refused value)".
+
+- Opt-in, and without effect on a likelihood that has no refused value, or while an automatic
+  one has not been switched on.
+- Only the held-out error at the tempered batch changes. The points are trained on with their
+  true values as before, and the boosts' errors are not touched.
+- There is no limit on how many points are left out, as there is none for refused points. A
+  batch of which a large part is left out says little: read the count in the log.
+- Not measured: no run has been branched with it. The far-tail compression
+  (`training.target_tail`, [guide](target_tail.md)) is a different thing and does not replace
+  it: at 23 parameters and T = 7 it acts beyond 80 500 below the best, so that a point at 10^5
+  is hardly changed, and the criterion compares true values in any case.
 
 What follows from convergence:
 

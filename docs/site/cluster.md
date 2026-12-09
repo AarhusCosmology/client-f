@@ -15,7 +15,11 @@ The [launcher and tools in `hpc/`](_generated/library/hpc/README.md) add what re
 
 ## Refused evaluations
 
-By default, a refused point remains nonfinite and is left out of training until the network is drawn to where the likelihood refuses: from the first acquisition or boost batch with more than 5% of its points refused, a refused point gets a finite training label, the median of the design's finite values. `CLIENT_REFUSED_VALUE` sets another share (`auto:T`; `auto:1` never switches), or the label from the start: `design` derives it once after the initial design, a number fixes it. The policy is written to the run and applies to training only: a profile uses the true objective, and a refused point there stays nonfinite.
+By default, a refused point remains nonfinite and is left out of training until the network is drawn to where the likelihood refuses: from the first acquisition or boost batch with more than 5% of its points refused, a refused point gets a finite training label, the median of the design's finite values. `CLIENT_REFUSED_VALUE` sets another share (`auto:T`; `auto:1` never switches), or the label from the start: `design` derives it once after the initial design, a number fixes it. The policy is written to the run and applies to training only: a profile uses the true objective, and a refused point there stays nonfinite. The audit's calls do not decide the switch unless `CLIENT_REFUSED_AUDIT=1`: then a network's audit with more than the share of its calls refused, which means maxima of the network where the likelihood refuses, switches the label on at the first batch after it.
+
+## Long jobs
+
+TensorFlow's compilations leave memory mappings in rank 0 that are never given back, 1400 to 2300 per iteration, and Linux allows a process 65 530 by default: a job of 30 to 40 iterations dies inside a training with "Cannot allocate memory" while the node has memory to spare. The launcher therefore ends a job after a committed acquisition once rank 0 holds more than 0.9 of the limit, with the command that continues the run in its message. The continued run is a new process and starts from zero. `CLIENT_MAPPINGS_STOP` sets another share; `0` never stops.
 
 ## GPUs
 

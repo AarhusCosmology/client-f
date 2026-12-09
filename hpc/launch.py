@@ -36,6 +36,11 @@ one line per batch of true evaluations to logs/evaluations_<tag>.jsonl: when, ho
 how many came back not finite, the seconds the batch took and the range of the values. The
 audit's batches take their own transport (client.audit_network) and are wrapped the same way,
 with kind "audit" in their lines. A failure to write that journal never stops the run.
+Each line has rank 0's number of memory mappings, and once that is above 0.9 of the kernel's limit
+the launcher ends the job after the acquisition CLiENT has just committed, to be continued in a new
+job (mappings.py; CLIENT_MAPPINGS_STOP changes the share, 0 never stops). With CLIENT_REFUSED_AUDIT=1
+a network's audit with more than T of its calls refused switches an automatic refused value on as
+well (refused.py).
 """
 import json
 import os
@@ -96,8 +101,9 @@ if problem:
 import client  # noqa: E402
 from domain import apply_domain, read_domain  # noqa: E402
 from loading import build_in_turn  # noqa: E402
-from refused import (PENDING_FILE, automatic_step, continued, design_value, read_record,  # noqa: E402
-                     refuse_logged_errors, setting_text, switch_held, write_record)
+from refused import (PENDING_FILE, audit_decides, audit_tally, automatic_step, continued, design_value,  # noqa: E402
+                     read_record, refuse_logged_errors, setting_text, switch_held, write_record)
+import mappings  # noqa: E402
 from boltzmann_build import commits, location_problem  # noqa: E402
 from run.run import Run  # noqa: E402
 from utils import mpi_utils  # noqa: E402
@@ -107,6 +113,7 @@ original_build = client.build_likelihood
 original_evaluate = client.broadcast_and_evaluate
 original_evaluate_checked = mpi_utils.broadcast_and_evaluate_checked
 original_from_args = Run.from_args.__func__
+original_write_run_index = client.write_run_index
 state = {}
 # One tag for every rank: the ranks find the design's refused value in a file named after it.
 TAG = comm.bcast(os.environ.get("SLURM_JOB_ID", time.strftime("%Y%m%d_%H%M%S")) if rank == 0 else None, root=0)
@@ -176,6 +183,8 @@ def build(*args, **kwargs):
             if name not in saved or not np.allclose(saved[name], (lo, hi), rtol=1e-6, atol=0):
                 raise RuntimeError(f"{TARGET} was started with another domain for {name}: {saved.get(name)} against {(lo, hi)}")
     state["truth"] = truth
+    state["audit_decides"] = audit_decides()           # CLIENT_REFUSED_AUDIT (refused.py); read on every rank, so all stop on a bad one
+    state["mappings_stop"] = mappings.stop_share()     # CLIENT_MAPPINGS_STOP (mappings.py)
     if rank == 0:
         LOGS.mkdir(parents=True, exist_ok=True)
         (LOGS / f"backend_{TAG}.json").write_text(json.dumps(dict(
@@ -184,7 +193,9 @@ def build(*args, **kwargs):
             likelihoods=list(truth.cobaya_model.likelihood), parameter_names=truth.param_names,
             effective_bounds=truth.prior_bounds, derived_names=list(truth.derived_names),
             schedule=os.environ.get("CLIENT_MPI_SCHEDULE", "(default)"),
-            refused_value=truth.refused_value, refused_setting=setting_text(truth.refused_setting)), indent=2))
+            refused_value=truth.refused_value, refused_setting=setting_text(truth.refused_setting),
+            refused_audit=state["audit_decides"], mappings_limit=mappings.limit(),
+            mappings_stop=state["mappings_stop"]), indent=2))
         print(f"[launch] domain {DOMAIN_FILE}: {truth.ndim} parameters; Boltzmann code: "
               + ", ".join(f"{n} {v}" for n, _, v in codes), flush=True)
         setting = truth.refused_setting
@@ -205,6 +216,12 @@ def build(*args, **kwargs):
                   "design (the median of its finite values) and is trained on "
                   f"(CLIENT_REFUSED_VALUE={setting_text(setting)}"
                   + (f", {state['pending']['value']:g} in {PENDING_FILE})" if state.get("pending") else ")"), flush=True)
+            if state["audit_decides"]:
+                print(f"[launch] a network's audit with more than {setting[1]:g} of its calls refused switches that value "
+                      "on as well, at the first batch after it (CLIENT_REFUSED_AUDIT=1)", flush=True)
+        if state["mappings_stop"] and mappings.limit() is not None:
+            print(f"[launch] the job stops after an acquisition once rank 0 holds more than {state['mappings_stop']:g} of "
+                  f"the {mappings.limit()} memory mappings the kernel allows (CLIENT_MAPPINGS_STOP; mappings.py)", flush=True)
     return truth
 
 
@@ -237,6 +254,11 @@ def evaluate_checked(samples, evaluator, width):
     started = time.time()
     points, values, errors = original_evaluate_checked(samples, evaluator, width)
     if rank == 0:
+        truth = state["truth"]
+        if state.get("audit_decides") and truth.refused_value is None and state.get("pending"):
+            # CLIENT_REFUSED_AUDIT=1: counted here, decided at the next batch, when this audit is complete (refused.py)
+            audit_tally(state.setdefault("audits", {}), getattr(getattr(truth, "_client_calls", None), "stage", None),
+                        np.asarray(values, float))
         journal(started, (points, values), kind="audit")
     return points, values, errors
 
@@ -283,7 +305,7 @@ def refused_value_switch(result):
     stage = getattr(getattr(truth, "_client_calls", None), "stage", None)
     values = np.array(result[1], dtype=float)                 # a copy, in the shape CLiENT expects
     what, record = automatic_step(truth.refused_setting, truth.refused_value, state.get("pending"),
-                                  "pending" not in state, stage, values)
+                                  "pending" not in state, stage, values, audits=state.pop("audits", None))
     run_dir = state.get("run_dir")
     if what is None:
         return result
@@ -306,22 +328,28 @@ def refused_value_switch(result):
     if run_dir is not None and run_dir.is_dir():
         write_record(run_dir / "refused_value.json", record)
     done = record["switched"]
+    included = f"those of {done['applied_at']} included" if "applied_at" in done else "these included"
     print(f"[launch] {done['refused']} of the {done['points']} points of {done['stage']} refused ({done['share']:.1%}, more "
           f"than {record['threshold']:g}): from now on a refused point gets {record['value']:g} and is trained on, "
-          "these included (CLIENT_REFUSED_VALUE=auto)", flush=True)
+          f"{included} (CLIENT_REFUSED_VALUE=auto" + (", CLIENT_REFUSED_AUDIT=1)" if "applied_at" in done else ")"), flush=True)
     return (result[0], values)
 
 
 def memory_regions():
     """Memory mappings of this process (rank 0, which trains and samples), or None where
-    /proc is not there. Every function TensorFlow compiles with XLA adds some and none is
-    given back; Linux allows a process 65 530 (vm.max_map_count), and two runs of 21
-    iterations ended at that limit with "LLVM compilation error: Cannot allocate memory"."""
-    try:
-        with open("/proc/self/maps") as handle:
-            return sum(1 for _ in handle)
-    except OSError:
-        return None
+    /proc is not there (mappings.py, with what they are and why a job stops near their limit)."""
+    return mappings.regions()
+
+
+def write_run_index(run_dir):
+    """CLiENT's own index of the run, which it writes when an acquisition is committed: the one place where a
+    job can end with nothing to do again. There the launcher stops a job whose mappings are near the kernel's
+    limit (mappings.py), before a later training fails at it."""
+    original_write_run_index(run_dir)
+    reason = mappings.problem(memory_regions(), mappings.limit(), state.get("mappings_stop"))
+    if reason:
+        raise mappings.MappingLimit(
+            f"[launch] {reason}:\n    ... launch.py {DOMAIN_FILE} {state.get('run_dir') or run_dir} <-i N>")
 
 
 def journal(started, result, kind=None):
@@ -351,4 +379,5 @@ client.build_likelihood = build
 client.broadcast_and_evaluate = evaluate
 mpi_utils.broadcast_and_evaluate_checked = evaluate_checked       # client.audit_network reads it when called
 Run.from_args = classmethod(from_args)
+client.write_run_index = write_run_index                         # rank 0 only calls it
 client.main()

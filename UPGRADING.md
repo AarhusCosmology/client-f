@@ -13,6 +13,7 @@ manifests when reproducing an older run. [CHANGES.md](CHANGES.md) says what is n
 | `training.weight_decay` | `0.01`: decoupled weight decay of the boost phase's warm-started trainings (1 December 2026); a run continued with this version decays from its next warm-started training | `0` |
 | `training.target_tail` (with `target_tail_boosts: true`) | `1000`: training targets deeper than 1000 x T x ndim / 2 below the best are compressed logarithmically in the arrays the network trains on, in the tempered loop and the boosts (3 December 2026); a run whose training sets hold no such point trains as before, and a run continued with this version compresses from its next training | `null` |
 | `CLIENT_REFUSED_VALUE` (the cluster launcher, `hpc/`) | `auto:0.05`: refused points are left out until more than 5% of an acquisition or boost batch is refused, then they get the median of the design's finite values and are trained on (3 December 2026); a run started before keeps leaving them out | `auto:1` |
+| `CLIENT_MAPPINGS_STOP` (the cluster launcher, `hpc/`) | `0.9`: a job ends after a committed acquisition once rank 0 holds more than 0.9 of the memory mappings the kernel allows, and is continued in a new job (9 December 2026). No result changes; a job that reached the limit died inside a training | `0` |
 | `acquisition.boost.climb` | `whitened`: the boost's cooled walkers (and the mixing test's and the audit chain search's) climb in coordinates whitened by their own spread (7 December 2026). A boost whose climbs reached their maxima in box units finds the same modes, with fewer walkers left out; on rotated posteriors with very unequal widths it finds a mode where the box-unit climbs found none ([guide](docs/boost.md), "How the walkers climb") | `box` |
 | `derived.outlier_threshold` | `1000`: derived values further than 1000 interquartile ranges from the parameter's median are left out of the derived emulator's training, with a warning (1 December 2026); an emulator with none left out is unchanged | `null` (values beyond single precision are left out all the same) |
 
@@ -35,6 +36,9 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   of your own that opens `data_it_N.csv` must read the set through `run/layout.py` (`training_set(RUN, N)`) instead, or the
   run must say `storage: {training_sets: cumulative}`. A run continued from an older one writes increments from then on.
 - Networks are saved without the optimizer's state; nothing loaded it.
+- `run.json` names the commit of the checkout at the start of the job (`client.commit`), with `client.changed_to` when
+  the checkout was changed under the running job and `client.earlier` for the commits of earlier jobs (9 December
+  2026). Before, every rewrite took the checkout's commit of that moment, so a sync during a run changed the record.
 - A profile study begun now keeps the finished nodes of its true stage in one `nodes.jsonl`; read them with
   `profiles.nodes.read_nodes`. A study with node files goes on writing node files.
 - The bridge ln Z of a boost's mode, a region's cell and `client.py modes` comes with its standard error,

@@ -54,6 +54,12 @@ class Configuration(unittest.TestCase):
 
     def test_the_drift_metric_is_as_it_was(self):
         got = ConvergenceConfig.from_dict(dict(metric="gaussian_posterior_drift", threshold=0.01, max_iterations=20))
+        # refused_floor is opt-in and a boolean
+        self.assertFalse(got.refused_floor)
+        self.assertTrue(ConvergenceConfig.from_dict(dict(metric=TEMPERED_BATCH_SCATTER, max_iterations=9,
+                                                         refused_floor=True)).refused_floor)
+        with self.assertRaises(ValueError):
+            ConvergenceConfig.from_dict(dict(metric=TEMPERED_BATCH_SCATTER, max_iterations=9, refused_floor=1))
         self.assertEqual((got.threshold, got.metric, got.max_iterations, got.consecutive), (0.01, "gaussian_posterior_drift", 20, 2))
         with self.assertRaises(KeyError):                                # its threshold has no default
             ConvergenceConfig.from_dict(dict(metric="gaussian_posterior_drift", max_iterations=20))

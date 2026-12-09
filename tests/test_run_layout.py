@@ -199,6 +199,40 @@ class Index(unittest.TestCase):
                 stream.write("0,0,0,0\n")
             self.assertEqual(layout.write_index(run)["iterations"][3]["training_set"]["rows"], 39)
 
+    def test_the_commit_is_the_one_at_the_start_of_the_run(self):
+        # client.py imports as it goes, so a checkout changed under a job can mix two versions: the index names
+        # the commit the job began with, says that it changed, and keeps the commits of the jobs before.
+        from unittest import mock
+
+        first, second, third = (dict(commit=c * 40, modified=False) for c in "abc")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(layout, "_AT_START", []):
+            run = Path(tmp) / "20261209_120000_test"
+            build(run, True, growing())
+            with mock.patch.object(layout, "client_commit", return_value=first):
+                self.assertEqual(layout.write_index(run)["client"], first)        # not a run: as before
+                self.assertEqual(layout.note_start(), first)
+                self.assertEqual(layout.write_index(run)["client"], dict(first, recorded="at the start of the process"))
+            with mock.patch.object(layout, "client_commit", return_value=second):  # a sync under the running job
+                self.assertEqual(layout.note_start(), first)
+                changed = layout.write_index(run)["client"]
+                self.assertEqual((changed["commit"], changed["changed_to"]), (first["commit"], second))
+                self.assertNotIn("earlier", changed)
+                dirty = dict(first, modified=True)
+                with mock.patch.object(layout, "client_commit", return_value=dirty):   # the same commit, files edited
+                    self.assertEqual(layout.write_index(run)["client"]["changed_to"], dirty)
+                layout.write_index(run)                                             # left as changed to `second`
+            with mock.patch.object(layout, "_AT_START", []), mock.patch.object(layout, "client_commit", return_value=third):
+                kept = layout.write_index(run)["client"]                            # `client.py index --write`: the run's record
+                self.assertEqual((kept["commit"], kept["changed_to"]), (first["commit"], second))
+                layout.note_start()                                                 # a continued run, at another commit
+                later = layout.write_index(run)["client"]
+                self.assertEqual((later["commit"], later["earlier"]), (third["commit"], [first["commit"], second["commit"]]))
+                self.assertNotIn("changed_to", later)
+                self.assertEqual(layout.write_index(run)["client"]["earlier"], [first["commit"], second["commit"]])
+            with mock.patch.object(layout, "_AT_START", []), mock.patch.object(layout, "client_commit", return_value=None):
+                layout.note_start()                                                 # outside git: no record, and no error
+                self.assertIsNone(layout.write_index(run)["client"])
+
 
 class Settings(unittest.TestCase):
     def test_storage_section(self):

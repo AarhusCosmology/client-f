@@ -61,6 +61,23 @@ the largest share of the runs that went well (0.4%) and the smallest first batch
 stalled (81%), a factor of 12 from the one and 16 from the other. auto:1 never switches: refused
 points are always dropped, as unset was before 3 December 2026. auto:0 switches at the first
 refused point of such a batch.
+
+CLIENT_REFUSED_AUDIT=1 (opt-in, with auto) lets the audit decide as well. The audit evaluates the
+maxima of the network it has flagged, so a refused call there is a maximum of the network where
+the likelihood refuses, and with the audit's default `failure_policy: skip` nothing removes it.
+In one run of the advent calendar (the re-run of DM -> WDM + DR, December 2026; the numbers here
+and below are from the report on the calendar's runs of 8 December 2026) every audit from
+network 4 to 11 found maxima 1949 to 18 857 above the best true value at a corner of the box where
+the likelihood refuses, 20 to 53 of its calls failed each time, and the acquisition and boost
+batches stayed at 0 to 1% refused, so the value never switched and the loop was declared converged
+with those maxima in the network. With the setting, the calls of one network's audit (stage
+`audit/itN`) are counted together, and when more than the share T of them were refused the first
+batch after that audit switches the value on, its own refused points included; the next audit then
+meets a finite value at such a maximum, far below the network's, and corrects the network as it
+does for any false maximum. The audit of a network decides only when it is complete, since its
+first batches hold a handful of points. Without the setting the audit does not decide, as before:
+of the calendar's runs that went well, six had refused audit calls (0.1 to 5.1% of them over the
+run), and whether they would have switched under this rule has not been measured.
 """
 import json
 import math
@@ -76,6 +93,8 @@ AUTO_SHARE = 0.05
 # The batches that decide it: the points the network chose, an acquisition's or a boost's (CLiENT's
 # call journal names its stages so: run/objective_calls.py, client.py).
 SWITCH_STAGES = re.compile(r"(acquisition|boost)/it\d+")
+# The audit of one network (client.py names the stage so); it decides only with CLIENT_REFUSED_AUDIT=1.
+AUDIT_STAGE = re.compile(r"audit/it\d+")
 # In the run, beside refused_value.json: an automatic run's value while it is not yet in force.
 PENDING_FILE = "refused_value_pending.json"
 
@@ -103,6 +122,44 @@ def refused_setting():
     if not np.isfinite(value):
         raise ValueError(f"CLIENT_REFUSED_VALUE must be a finite number, design[:Q] or auto[:T], not {text!r}")
     return value
+
+
+def audit_decides():
+    """CLIENT_REFUSED_AUDIT=1: with CLIENT_REFUSED_VALUE=auto, a network's audit with more than the share T of
+    its calls refused switches the value on as well (the module text). Unset or 0: the audit does not decide."""
+    text = (os.environ.get("CLIENT_REFUSED_AUDIT") or "").strip().lower()
+    if text in ("", "0", "false", "no"):
+        return False
+    if text in ("1", "true", "yes"):
+        return True
+    raise ValueError(f"CLIENT_REFUSED_AUDIT must be 1 or 0, not {text!r}")
+
+
+def audit_tally(tally, stage, values):
+    """Add one batch of an audit to `tally`, {stage: [calls, refused]} (changed in place and returned). A batch of
+    another stage, or an empty one, adds nothing."""
+    values = np.asarray(values, float)
+    if AUDIT_STAGE.fullmatch(stage or "") and values.size:
+        targets = values.reshape(len(values), -1)[:, 0]
+        entry = tally.setdefault(stage, [0, 0])
+        entry[0] += int(len(targets))
+        entry[1] += int(np.count_nonzero(~np.isfinite(targets)))
+    return tally
+
+
+def audit_switch(tally, stage, pending):
+    """The record of refused_value.json when a finished audit switches an automatic run's value on, or None.
+    `tally` (audit_tally) holds the audits since the last batch that was not an audit's; `stage` is the batch at
+    hand, so an audit of another stage is complete. The latest one with more than the pending record's threshold
+    of its calls refused decides; `applied_at` names the batch whose refused points are the first to carry it."""
+    if pending is None or not tally:
+        return None
+    for name in sorted(tally, key=lambda k: int(k.rsplit("it", 1)[1]), reverse=True):
+        calls, count = tally[name]
+        if name != stage and calls and count / calls > pending["threshold"]:
+            return dict(pending, switched=dict(stage=name, points=int(calls), refused=int(count), share=count / calls,
+                                               applied_at=stage))
+    return None
 
 
 def setting_text(setting):
@@ -165,19 +222,22 @@ def switch(values, stage, pending):
     return dict(pending, switched=dict(stage=stage, points=int(len(values)), refused=count, share=share))
 
 
-def automatic_step(setting, value, pending, new_run, stage, values):
+def automatic_step(setting, value, pending, new_run, stage, values, audits=None):
     """Rank 0's step for one batch under CLIENT_REFUSED_VALUE=auto (launch.py), before CLiENT sees
     it: ("pending", record) after a new run's design (record None when it has no finite value),
     ("switch", record) when the batch switches the value on, its refused points then carrying it in
     `values` (changed in place; the first column when there are derived ones), or (None, None).
     new_run: the run has not had its design yet. Any other setting, or a value already set, does
-    nothing; nor does an empty batch (the selector can choose no point)."""
+    nothing; nor does an empty batch (the selector can choose no point).
+    audits: with CLIENT_REFUSED_AUDIT=1, the tally of the audits since the last batch (audit_tally).
+    A finished audit with more than the threshold refused switches the value on at this batch
+    (audit_switch), whatever the batch's own share and stage; the batch's own share decides first."""
     if not (isinstance(setting, tuple) and setting[0] == "auto") or value is not None:
         return None, None
     targets = values.reshape(len(values), -1)[:, 0] if values.size else np.empty(0)
     if new_run:
         return ("pending", pending_record(targets, setting)) if stage == "initial/design" else (None, None)
-    record = switch(targets, stage, pending)
+    record = switch(targets, stage, pending) or audit_switch(audits, stage, pending)
     if record is None:
         return None, None
     targets[~np.isfinite(targets)] = record["value"]
@@ -186,8 +246,10 @@ def automatic_step(setting, value, pending, new_run, stage, values):
 
 def switched_iteration(record):
     """The network whose batch switched an automatic run's value on (its refused_value.json), or
-    None (a value set from the start). The batch is in the training set of the network after it."""
-    match = re.fullmatch(r"(acquisition|boost)/it(\d+)", ((record or {}).get("switched") or {}).get("stage") or "")
+    None (a value set from the start). The batch is in the training set of the network after it.
+    A network's audit that switched it on (CLIENT_REFUSED_AUDIT=1) comes before that network's batch,
+    the first to carry the value, so the same training set holds it."""
+    match = re.fullmatch(r"(acquisition|boost|audit)/it(\d+)", ((record or {}).get("switched") or {}).get("stage") or "")
     return int(match.group(2)) if match else None
 
 

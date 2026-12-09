@@ -39,6 +39,27 @@ class HeldOut(unittest.TestCase):
         self.assertEqual(describe(nothing), "no point with a true value")
         self.assertIn("rms 1 (mean +0, scatter 1, largest 1) at 2 points, 3 left out", describe(error))
 
+    def test_a_finite_value_below_the_floor_is_left_out_with_the_setting(self):
+        # convergence.refused_floor: the floor is the refused value. One batch point 1e5 below the network's
+        # value sets the scatter of 3000 on its own; left out as a refused point is, the others decide.
+        rng = np.random.default_rng(3)
+        truth = -5000.0 - rng.uniform(0, 300, 3000)
+        predicted = truth + rng.normal(0, 5.0, 3000)
+        truth[[7, 11]] = -4.0e5, -34700.0                      # a finite catastrophe, and a refused point
+        kept = held_out_error(predicted, truth, ignore=-34700.0)
+        self.assertEqual((kept["n"], kept["left_out"]), (2999, 1))
+        self.assertNotIn("below_floor", kept)
+        self.assertGreater(kept["sd"], 5000.0)
+        floored = held_out_error(predicted, truth, ignore=-34700.0, floor=-34700.0)
+        self.assertEqual((floored["n"], floored["left_out"], floored["below_floor"]), (2998, 2, 1))
+        self.assertLess(floored["sd"], 5.5)
+        self.assertIn("at 2998 points, 2 left out (1 of them finite, at or below the refused value)", describe(floored))
+        none_below = held_out_error(predicted[:5], truth[:5], ignore=-34700.0, floor=-34700.0)
+        self.assertEqual((none_below["left_out"], none_below["below_floor"]), (0, 0))
+        self.assertNotIn("left out", describe(none_below))
+        # a value equal to the floor without `ignore` is left out by the floor and counted as below it
+        self.assertEqual(held_out_error(predicted, truth, floor=-34700.0)["below_floor"], 2)
+
     def test_in_the_metrics_of_a_run(self):
         with tempfile.TemporaryDirectory() as d:
             tracker = MetricsTracker(results_dir=Path(d))

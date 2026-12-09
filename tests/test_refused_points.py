@@ -90,6 +90,46 @@ class SettingTests(unittest.TestCase):
             self.assertEqual(refused.automatic_step(auto, None, pending, False, "acquisition/it0", empty), (None, None))
             self.assertEqual(refused.automatic_step(auto, None, None, True, "initial/design", empty), ("pending", None))
 
+    def test_an_audit_decides_only_when_asked_and_when_it_is_complete(self):
+        # CLIENT_REFUSED_AUDIT=1: the calls of one network's audit are counted together, and the first batch after
+        # it switches the value on when more than the threshold of them were refused.
+        for text, expected in ((None, False), ("0", False), ("1", True), ("true", True)):
+            with mock.patch.dict(os.environ, {} if text is None else {"CLIENT_REFUSED_AUDIT": text}):
+                os.environ.pop("CLIENT_REFUSED_AUDIT", None) if text is None else None
+                self.assertEqual(refused.audit_decides(), expected, text)
+        with mock.patch.dict(os.environ, {"CLIENT_REFUSED_AUDIT": "audit"}), self.assertRaises(ValueError):
+            refused.audit_decides()
+        auto, pending = ("auto", 0.05), dict(setting="auto:0.05", threshold=0.05, value=-16.9)
+        tally = {}
+        refused.audit_tally(tally, "audit/it4", np.array([[-1.0, 0.5], [-np.inf, np.nan], [-2.0, 0.4]]))   # with a derived column
+        refused.audit_tally(tally, "audit/it4", np.array([-3.0] * 17))
+        refused.audit_tally(tally, "acquisition/it4", np.array([-np.inf] * 5))      # not an audit's: not counted
+        refused.audit_tally(tally, "audit/it4", np.empty(0))
+        self.assertEqual(tally, {"audit/it4": [20, 1]})
+        self.assertIsNone(refused.audit_switch(tally, "acquisition/it4", pending))  # 1 of 20 is not more than 0.05
+        refused.audit_tally(tally, "audit/it4", np.array([-np.inf, -4.0]))
+        record = refused.audit_switch(tally, "acquisition/it4", pending)
+        self.assertEqual(record["switched"], dict(stage="audit/it4", points=22, refused=2, share=2 / 22,
+                                                  applied_at="acquisition/it4"))
+        self.assertEqual(refused.switched_iteration(record), 4)
+        self.assertIsNone(refused.audit_switch(tally, "audit/it4", pending))        # that audit is not complete
+        self.assertIsNone(refused.audit_switch(tally, "acquisition/it4", None))     # no value waiting
+        self.assertIsNone(refused.audit_switch({}, "acquisition/it4", pending))
+        # the step of the batch after the audit: its own refused points are the first to carry the value
+        batch = np.array([-1.0, -np.inf, -2.0] + [-3.0] * 97)                       # 1% refused: it does not decide itself
+        self.assertEqual(refused.automatic_step(auto, None, pending, False, "acquisition/it4", batch.copy()), (None, None))
+        what, record = refused.automatic_step(auto, None, pending, False, "acquisition/it4", batch, audits=tally)
+        self.assertEqual((what, record["switched"]["stage"], batch[1]), ("switch", "audit/it4", -16.9))
+        # the batch's own share decides first, and a value already set or another setting is left alone
+        full = np.array([-1.0, -np.inf])
+        self.assertEqual(refused.automatic_step(auto, None, pending, False, "boost/it9", full, audits=tally)[1]["switched"]["stage"],
+                         "boost/it9")
+        for arguments in ((auto, -16.9, pending, False, "acquisition/it4"), (("design", 0.5), None, None, False, "acquisition/it4")):
+            self.assertEqual(refused.automatic_step(*arguments, np.array([-1.0, -np.inf]), audits=tally), (None, None))
+        # of several finished audits the latest above the threshold decides
+        several = {"audit/it3": [10, 5], "audit/it10": [10, 2], "audit/it11": [10, 0]}
+        self.assertEqual(refused.audit_switch(several, "boost/it11", pending)["switched"]["stage"], "audit/it10")
+
     def test_a_switch_holds_while_its_batch_is_in_the_run(self):
         # The batch that switched the value on is in the training set of the next network. A recovery
         # (an acquisition not committed) or a rewind sets that set aside, and the run waits again.

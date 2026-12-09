@@ -33,6 +33,7 @@ Most new methods are opt-in, so a run that takes only the defaults is not the me
 | `acquisition.audit` | Absent | No audit |
 | `acquisition.boost` | Absent | No boost |
 | `convergence.consecutive` | `2` | Number of preceding batch scatters for the true-evaluation criterion |
+| `convergence.refused_floor` | `false` | `true`: a finite true value at or below the launcher's refused value is left out of the error at the tempered batch, as a refused point is, and counted in the log; without a refused value it has no effect ([guide](_generated/library/docs/tempered_convergence.md)) |
 | `convergence.metric` | required | `gaussian_posterior_drift`, or `tempered_batch_scatter` for the criterion on true evaluations (then `threshold` may be omitted and is `1.2`, in units of the sampling temperature) |
 | `boost.boosts` | `null` | The run's last iteration decides how many boosts there are |
 | `boost.density_filter` | `false` | Unfiltered, equally allocated mode samples; the real runs use `true` |

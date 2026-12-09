@@ -23,6 +23,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
 - **Stopping.** `convergence.metric: tempered_batch_scatter`: the scatter of network minus truth at the tempered batch is
   below 1.2 T for two networks running. A hand-over rule, not a certificate of accuracy ([guide](docs/tempered_convergence.md)).
 - **The batch's own test.** Every acquisition reports the error of the network that chose it, at no extra true call.
+- **Finite values below the refused value.** `convergence.refused_floor`, opt-in (9 December 2026): at the tempered
+  batch a finite true value at or below the launcher's refused value is left out of the scatter as a refused point is.
+  In one run of 30 networks a few finite points 10^5 or more below the peak kept the scatter above 100 T in 17 batches
+  and the loop never converged ([guide](docs/tempered_convergence.md)). Not yet measured on a branch.
 - **The far tail of the targets.** `training.target_tail`, 1000 by default (3 December 2026): depths more than 1000 x T x
   ndim / 2 below the best are compressed logarithmically in the arrays the network trains on, in the tempered loop
   and the boosts, so that a few design points thousands of times deeper than the posterior do not set the output
@@ -143,6 +147,15 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   in `logs/backend_<job>.json`; `CLIENT_HPC_DIR` for a site that keeps its runs and logs in a folder of its own; true checks and
   corrected evidences; branches of a run at its boost start (`--at`) or inside the boosts (`--train-from`); true profiles, with
   `make_config.py --hybrid-hops` and `--gtol` for the network scan.
+- **Long jobs.** The launcher ends a job after a committed acquisition once rank 0 holds more than 0.9 of the memory
+  mappings the kernel allows (`CLIENT_MAPPINGS_STOP`, 9 December 2026), to be continued in a new job: compilations leave
+  1400 to 2300 mappings per iteration, and jobs of 30 to 40 iterations died inside a training at the limit
+  (`hpc/mappings.py`).
+- **Refused maxima in the audit.** `CLIENT_REFUSED_AUDIT=1`, opt-in (9 December 2026): a network's audit with more than
+  the share of its calls refused switches the automatic refused value on, which the acquisition and boost batches alone
+  did not do in a run whose network kept maxima in a refused corner of its box (`hpc/refused.py`).
+- **The commit a run began with.** `run.json` names the checkout's commit at the start of the job and says when the
+  checkout changed under it (`client.changed_to`); the log warns once ([a run's files](docs/run_files.md)).
 - **Strict settings.** Unknown keys and out-of-range values are refused.
 - **Smaller runs.** Networks are saved without the optimizer's state (two thirds of every file, never read);
   `storage.training_sets: increments`, the default, writes only the rows each iteration added (a tenth of the bytes

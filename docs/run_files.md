@@ -70,8 +70,13 @@ files stay as they are and are read as before.
 `python client.py index RUN` prints what a run holds: per folder its files and bytes, per iteration its files, the
 size of its training set and how it is stored, and whether it has a network. `--write` also saves that as
 `RUN/run.json` (`--json` prints it); the loop rewrites it after every acquisition. It records the git commit of the
-CLiENT that wrote it (`client`). It is built from the files and can always be built again: nothing needs it to read
-or continue a run, and writing it never stops a run.
+CLiENT that ran (`client`): the commit of the checkout at the start of the job, not at the moment of writing. CLiENT
+imports its modules as it needs them, so a checkout that is changed under a running job (a sync, a `git pull`) can
+leave the job with two versions. The index then keeps the commit the job began with and adds the new one as
+`client.changed_to`, and the log warns once. `client.earlier` lists the commits of the jobs that wrote the index
+before, when they were other ones. `client.py index --write` leaves a run's record as it is. The safe practice is one
+checkout per commit that no running job shares with a sync. Apart from that record the index is built from the files
+and can always be built again: nothing needs it to read or continue a run, and writing it never stops a run.
 
 ## Profile studies: one journal of nodes
 

@@ -168,6 +168,47 @@ def client_commit():
     return dict(commit=commit, modified=bool(dirty))
 
 
+_AT_START = []   # [the checkout's commit when this process began a run], once note_start has been called
+
+
+def note_start():
+    """Remember the checkout's commit now, at the start of a run's process (client.py, on the master). The loop's
+    later rewrites of run.json name this one, not the HEAD of that moment: client.py imports its modules as it
+    needs them, so a checkout changed under a running job can leave it with two versions, and the index must say
+    which the job began with and that it changed (`changed_to`)."""
+    if not _AT_START:
+        _AT_START.append(client_commit())
+    return _AT_START[0]
+
+
+def client_record(previous=None):
+    """run.json's `client`. In a run (note_start was called): the commit at the start of this process, `changed_to`
+    when the checkout is another one now, and `earlier`, the commits of the jobs that wrote the index before this
+    one. Outside a run (`client.py index --write`): the run's own record as it was, or this checkout's commit when
+    the run has none."""
+    before = previous.get("client") if isinstance(previous, dict) else None
+    before = before if isinstance(before, dict) and before.get("commit") else None
+    now = client_commit()
+    if not _AT_START:
+        return before or now
+    start = _AT_START[0]
+    if start is None:
+        return None
+    record = dict(start, recorded="at the start of the process")
+    if now is not None and now != start:
+        record["changed_to"] = now
+    earlier = []
+    if before:
+        earlier = [c for c in before.get("earlier", []) if isinstance(c, str)]
+        for commit in (before["commit"], (before.get("changed_to") or {}).get("commit")):
+            if commit and commit not in earlier:
+                earlier.append(commit)
+    earlier = [c for c in earlier if c not in (start["commit"], (now or {}).get("commit"))]
+    if earlier:
+        record["earlier"] = earlier
+    return record
+
+
 def describe(run, previous=None):
     """What a run holds: per iteration its files, the size of its training set and how it is
     stored; per folder the number of files and bytes. `previous`, an index written before,
@@ -217,7 +258,7 @@ def describe(run, previous=None):
             entry["network"] = str(network.relative_to(root))
         iterations.append(entry)
     return dict(schema=INDEX_SCHEMA, run=root.name, written=time.strftime("%Y-%m-%d %H:%M:%S"),
-                client=client_commit(), folders=dict(sorted(folders.items())), iterations=iterations,
+                client=client_record(previous), folders=dict(sorted(folders.items())), iterations=iterations,
                 note="Built from the files (run/layout.py); it can always be built again, and nothing "
                      "needs it to read the run. _counted: the row counts behind training_set.rows.")
 

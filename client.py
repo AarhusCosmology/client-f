@@ -18,15 +18,27 @@ from utils.mpi_utils import (
 )
 
 
+_CHECKOUT_WARNED = {}   # the changed checkout write_run_index last warned about
+
+
 def write_run_index(run_dir):
     """RUN/run.json (run/layout.py): what the run holds per iteration. Only an index, built
     from the files: a failure to write it is reported and the run goes on."""
     from run.layout import write_index
 
     try:
-        write_index(run_dir)
+        client = write_index(run_dir).get("client") or {}
     except Exception as error:          # noqa: BLE001 - the index must never stop a run
         print_master(f"Warning: run.json not written ({type(error).__name__}: {error})")
+        return
+    changed = client.get("changed_to")
+    if changed and changed != _CHECKOUT_WARNED.get("changed_to"):
+        # client.py imports its modules as it needs them: a module first imported from here on is the new one.
+        _CHECKOUT_WARNED["changed_to"] = changed
+        print_master(f"Warning: the CLiENT checkout has changed under this run: it began at {str(client.get('commit'))[:7]}"
+                     f"{' (modified)' if client.get('modified') else ''} and is at {str(changed.get('commit'))[:7]}"
+                     f"{' (modified)' if changed.get('modified') else ''} now. Modules imported from here on are the new "
+                     "ones; run.json records both (client.changed_to).")
 
 
 def draw_peak_samples(cfg, likelihood, inputs, targets, master,
@@ -440,9 +452,11 @@ def run_client(args):
 
     # ---- Configuration (master loads the run and broadcasts it to workers) ----
     if master:
+        from run.layout import note_start
         from run.metrics import MetricsTracker
         from run.run import Run
 
+        note_start()   # the checkout's commit as this job found it, for run.json (run/layout.py)
         run = Run.from_args(args)
         if run.is_new:
             run.create_directories(args.input_or_dir)
@@ -1694,7 +1708,9 @@ def run_client(args):
                     from training.target_tail import expand
 
                     predicted = expand(predicted, *tail)
-                held_out = held_out_error(predicted, new_targets, ignore=not_evaluated)
+                # convergence.refused_floor: a finite value at or below the refused value is left out like a refused one
+                held_out = held_out_error(predicted, new_targets, ignore=not_evaluated,
+                                          floor=not_evaluated if cfg.convergence.refused_floor else None)
                 print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus truth "
                              + describe(held_out))
 

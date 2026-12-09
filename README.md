@@ -592,6 +592,8 @@ convergence:
   threshold: 0.01                   # Convergence threshold
   max_iterations: 20                # Maximum iterations (prevents infinite loops)
   # consecutive: 2                  # tempered_batch_scatter only (below)
+  # refused_floor: true             # opt-in: finite true values at or below the launcher's refused value are
+                                    # left out of the batch error (docs/tempered_convergence.md)
 ```
 
 `metric: tempered_batch_scatter` (opt-in) converges on true evaluations instead of on the

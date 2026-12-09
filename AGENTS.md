@@ -272,6 +272,11 @@ Keep these:
   to stop (`-i`, `max_iterations`, `acquisition.boost.boosts`). Do not add an automatic stop
   to the boost phase.
 * With `-i` nothing follows from the verdict: it is printed and recorded only.
+* `convergence.refused_floor` (opt-in, 9 December 2026) leaves finite true values at or below the likelihood's refused
+  value out of the held-out error at the tempered batch, as refused points are, and the log counts them
+  (`utils/held_out.py`, `floor`). It rests on one real run that never converged because of a few such points, and has not
+  been measured on a branch: do not make it a default, and do not add a limit on the share left out, without that. The
+  dataset, the trainings and the boosts' errors keep true values.
 * A hand-over is recorded in `RUN/boost/start.json`, and every later use of the boosts' start
   (the background, the region, the acquisition, a continued run, the report in `hpc/`)
   reads the earlier of that and `acquisition.boost.start_iteration`. Never rewrite the run's
@@ -545,7 +550,11 @@ What a run and a profile study write; read [docs/run_files.md](docs/run_files.md
 * An increment is immutable once committed: its sha256 is in the acquisition's phase record like a whole file's.
   `phase_outputs` and the rewind know `added_it_N.csv` and `derived_added_it_N.csv`.
 * `run.json` is an index built from the files. Nothing may need it to read or continue a run, and writing it
-  must never stop a run (`client.write_run_index`).
+  must never stop a run (`client.write_run_index`). Its `client` is the one thing not in the files: the checkout's
+  commit at the start of the job (`layout.note_start`, called by `client.run_client` on the master before anything
+  else), never the HEAD at the moment of writing, because `client.py` imports lazily and five runs of December 2026
+  were synced under and recorded the later commit. A checkout that changed is `changed_to`; `client.py index --write`
+  keeps the run's record (`tests/test_run_layout.py`).
 * `save_model` leaves the optimizer state out; nothing loads a network compiled. Keep the optimizer detached for
   the save only, so a model still being trained is unchanged.
 * `profiles/nodes.py`: a stage with node files keeps writing node files; a new stage writes `nodes.jsonl`. A node's
@@ -820,6 +829,11 @@ The launcher of real runs; `hpc/README.md` has the use. Points the likelihood ca
   members' calls never decide: the design's share says how wide the box is, and injections reach refused regions in runs that are
   fine (the numbers are in `refused.py`; `tests/mpi_refused_auto_smoke.py`). The one thing the launcher always does is
   turn a Cobaya logged error at a point into -inf, and a log-posterior of NaN (a theory code's output not finite) as well.
+  `CLIENT_REFUSED_AUDIT=1` (opt-in, 9 December 2026) lets a network's audit decide too: its calls are counted together
+  (`refused.audit_tally`, stage `audit/itN`), and the first batch after it switches the value on when more than the threshold
+  were refused (`refused.audit_switch`; that batch's refused points are the first to carry the value). The audit decides only
+  when complete, since its first batches hold a handful of points. Keep it opt-in until the calendar's runs that went well
+  have been checked against the rule: six of them had refused audit calls.
   Passed on as NaN, CLiENT counts it as a point without a value and every corrected mode weight of its boost or true check is
   withheld; this rule is for the launcher only, and the core's own NaN rule (above) stays as it is.
 * The value belongs to the run: with a number or `design` it is in the training set of every network, with `auto` of every
@@ -848,6 +862,10 @@ The launcher of real runs; `hpc/README.md` has the use. Points the likelihood ca
   and `true_profiles/cluster_backend.py`. Without `CLASSPP_GUARD_DIR` or `CLASSPP_BUILD_DIR` it is the environment's build; with
   the first, classy must be the patched build in that folder's `lib/`, with the second the unpatched build of another commit in its
   `lib/`; both set is refused. Never patch the environment's classy itself (`tests/test_hpc_boltzmann_build.py`).
+* The launcher ends a job whose rank 0 holds more than `CLIENT_MAPPINGS_STOP` (0.9) of the memory mappings the kernel allows
+  (`hpc/mappings.py`), and only in its wrapper of `client.write_run_index`, which CLiENT calls when an acquisition is
+  committed: a job ended there has nothing to do again. Do not move the stop into a batch or a training, and keep it an
+  error (the run is not finished, and a job chained after it must not start).
 * Nothing in `hpc/` names a machine. What one site needs (install, partitions, its runs and queues) lives in that site's own
   repository beside CLiENT, which sets `CLIENT_HPC_DIR` so that the launcher's `logs/` and the analysis programs' `runs/` are
   its own (for Grendel: the private `AarhusCosmology/ClientCluster`).
@@ -974,7 +992,8 @@ targets and does not need CLASS++ or Planck likelihood data.
 `python tests/release_smoke.py` runs the whole workflow through the command line, in about three minutes, and
 `python tests/run_mpi_smokes.py` the MPI paths. After changing a thing that compares evaluated coordinates with chosen ones, or
 the launcher, run `tests/mpi_train_domain_smoke.py` as well, which goes through `hpc/launch.py`, and after changing how
-the launcher treats refused points, `tests/mpi_refused_auto_smoke.py`.
+the launcher treats refused points, `tests/mpi_refused_auto_smoke.py`; after changing its stop near the limit on memory
+mappings, `tests/mpi_mappings_stop_smoke.py` (Linux only: it passes without testing where there is no /proc).
 
 ## Known limits
 

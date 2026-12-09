@@ -66,7 +66,7 @@ s_k=\sqrt{\frac1m\sum_i(e_i-\bar e)^2},\qquad
 r_k=\sqrt{\frac1m\sum_i e_i^2}.
 $$
 
-The implementation uses population scatter (denominator $m$), and also records $\max_i|e_i|$. Nonfinite predictions/returns and an explicitly supplied refused-value sentinel are left out. The computation is in float64. These errors are measured before fitting on $B_k$ and before ordinary injection is appended. Their reuse adds no evaluations, but adaptive batch selection means they are not a representative independent posterior test.
+The implementation uses population scatter (denominator $m$), and also records $\max_i|e_i|$. Nonfinite predictions/returns and an explicitly supplied refused-value sentinel are left out; with `convergence.refused_floor: true` (opt-in) finite returns at or below that sentinel are left out as well and counted. The computation is in float64. These errors are measured before fitting on $B_k$ and before ordinary injection is appended. Their reuse adds no evaluations, but adaptive batch selection means they are not a representative independent posterior test.
 
 For configured consecutive count $q$, temperature $T$ and threshold $a$, the verdict at network $N$ is
 

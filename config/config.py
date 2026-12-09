@@ -1195,6 +1195,17 @@ class ConvergenceConfig:
     metric: str  # gaussian_posterior_drift, or tempered_batch_scatter (docs/tempered_convergence.md)
     max_iterations: int
     consecutive: int = 2  # tempered_batch_scatter only: networks running below the threshold
+    # refused_floor (opt-in): at the tempered batch, a finite true value at or below the likelihood's refused value
+    # (hpc/refused.py; no effect on a likelihood without one, or while an automatic one waits) is left out of the
+    # network's held-out error as a refused point is, and counted. WHY: the scatter is a standard deviation, so one
+    # batch point whose true value is 460 below the network's fails 1.2 T at T = 7 with 3000 points. In the thawing
+    # quintessence run of the H0 advent calendar (December 2026) a few finite points 1e5 to 7.5e5 below the peak, at
+    # the bounds of H0 and ln A, put the scatter above 100 T in 17 of 30 batches, and the loop never converged in 27 h,
+    # while the batches without them were at 0.9 to 1.3 T from network 18 on (the report on those runs, 8 December
+    # 2026). A value below the one given to points
+    # the likelihood refuses says no more about the posterior than a refused point does. The points are trained on
+    # with their true values as before. Not measured on a branch of that run: opt-in until it is.
+    refused_floor: bool = False
 
     TEMPERED_THRESHOLD = 1.2  # measured (docs/tempered_convergence.md); not a field
 
@@ -1214,7 +1225,10 @@ class ConvergenceConfig:
             metric=metric,
             max_iterations=int(d["max_iterations"]),
             consecutive=int(d.get("consecutive", 2)),
+            refused_floor=d.get("refused_floor", False),
         )
+        if not isinstance(out.refused_floor, bool):
+            raise ValueError("convergence.refused_floor must be true or false")
         if out.consecutive < 1 or (metric == "tempered_batch_scatter" and not out.threshold > 0):
             raise ValueError("convergence: consecutive >= 1; threshold > 0 for tempered_batch_scatter")
         return out

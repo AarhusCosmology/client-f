@@ -6,7 +6,7 @@ adapt them to your machine.
 
 | what | file |
 |---|---|
-| A run with an explicit training box, refused points and a call journal | `launch.py`, `domain.py`, `refused.py`, `loading.py`, `boltzmann_build.py` |
+| A run with an explicit training box, refused points and a call journal | `launch.py`, `domain.py`, `refused.py`, `mappings.py`, `loading.py`, `boltzmann_build.py` |
 | An example job | `submit_client.sh` |
 | The training box of a likelihood with many nuisance parameters | `analysis/find_centre.py`, `analysis/make_box.py` |
 | A network against the true likelihood at its own posterior samples | `analysis/true_check.py`, `analysis/report.py`, `analysis/corner.py`, `analysis/chain_sampling.py` |
@@ -38,6 +38,8 @@ Compared with `client.py` itself, the launcher
   files are exactly those the likelihood saw;
 - turns a logged error of Cobaya at a point, and a log-posterior of NaN, into a refused point, in place of
   stopping the run or withholding corrected weights;
+- ends a job, after an acquisition CLiENT has committed, when rank 0's memory mappings are near the kernel's limit
+  (`mappings.py`): the job fails with the command that continues the run, and nothing is done again;
 - writes `logs/backend_<tag>.json` (the Boltzmann code, the commits of CLiENT and CLASS++, the box, the likelihoods)
   and one line per batch of true evaluations to `logs/evaluations_<tag>.jsonl`. CLiENT's commit is read from its
   checkout; CLASS++'s is recorded only when the job names it, as `CLASSPP_COMMIT` or `CLASSPP_BUILD_COMMIT`.
@@ -47,6 +49,8 @@ A run's `runs/<RUN>/job.env` is sourced by the job script and can set these:
 | variable | unset | meaning |
 |---|---|---|
 | `CLIENT_REFUSED_VALUE` | `auto:0.05` | `auto[:T]`: refused points are -inf and are dropped until a batch of the network's own points (an acquisition's or a boost's) has more than the share T of them refused; from then on they get the median of the design's finite values and are trained on (`auto:1`: never). `design[:Q]`: the quantile Q (0.5 unless given) of the design's finite values, from the start. A number: that value, from the start. The value belongs to the run (`refused_value.json`; with `auto`, `refused_value_pending.json` until a batch switches it on), and a continued run must be given the same setting. It is never a finite true value: the true check and the evidence correction count refused points by it |
+| `CLIENT_REFUSED_AUDIT` | `0` | `1`, with `auto`: the audit decides as well. The calls of one network's audit are counted together, and when more than the share T of them were refused (maxima of the network where the likelihood refuses) the first batch after that audit switches the value on. Opt-in: whether runs that went well would switch under it has not been measured (`refused.py`) |
+| `CLIENT_MAPPINGS_STOP` | `0.9` | the job ends after a committed acquisition once rank 0 holds more than this share of the memory mappings the kernel allows (`vm.max_map_count`), to be continued in a new job; `0`: never. Compilations leave 1400 to 2300 mappings per iteration and a job that reaches the limit dies inside a training (`mappings.py`) |
 | `CLIENT_LOAD_GROUP` | all at once | ranks build their likelihood this many at a time, for likelihoods that need far more memory while reading their data (HiLLiPoP) |
 | `CLIENT_ENV` | not checked | the conda environment whose Boltzmann code the job must evaluate with |
 | `CLASSPP_GUARD_DIR` | not used | classy must come from this folder's `lib/`: the patched build (see below) |
