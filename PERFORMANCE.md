@@ -196,6 +196,19 @@ second peak of the iteration.
   per evaluation, homogeneous to ±0.6%, so it has nothing to recover and costs a rank
   (`utils/mpi_utils.py`). Progress lines report rank 0's slice.
 
+* **The journal of true calls in blocks** (11 December 2026). Every true call was appended to the rank's journal
+  and flushed, twice per evaluation, and the file synced before a call at most once a second. Measured on a cluster's shared file system
+  (48 ranks on a node): a sync took 0.04 to 0.2 s, rank by rank, on an ordinary day, which is 4 to 20% of a
+  0.9 s evaluation; and the limit took its time before the sync, so a sync longer than a second was repeated
+  before every call. With the chunked schedule a batch waits for its slowest rank. (In an episode on that
+  cluster four ranks in 48 took 2 to 3 s longer per evaluation for hours, and a batch took 2461 s instead of
+  907 s; whether the journal's writes were what held them up was not established. The `writing` entry of
+  `objective_calls/summary.json` now measures what the journals cost in every run.) A
+  rank now keeps its records and writes them as one block when its share of the batch is done and, before a
+  call, when a block is due: a second after the last, and not before the last block's cost is a hundredth of the
+  time since. The counts per stage are kept beside each journal; before, all journals (685 MB after eight
+  batches of a 152-parameter run) were read and parsed again after every acquisition.
+
 ## 6. Main-loop lifetime management
 
 * **Explicit release** of `chain`, `logposts`, `surrogate`, `model` and the sampler at the

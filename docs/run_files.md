@@ -89,3 +89,21 @@ exactly what it did before. A stage that already holds node files goes on writin
 and old studies continue as they were. A last line cut by a killed job loses that node only: the fragment is kept
 beside the journal (`nodes.truncated-<id>.json`) and removed from it before the next write. Read the nodes with
 `profiles.nodes.read_nodes(STAGE_FOLDER)`, which reads both kinds; `hpc/true_profiles/status.py` does.
+
+## The journal of true calls
+
+`objective_calls/rank*.jsonl` holds every true call of a rank, the point and what came back. It is the one thing a
+run writes per evaluation, so a rank writes it in blocks: when its share of a batch is done, and before a call when a
+block is due (at most once a second, and for at most a hundredth of the rank's time, measured on the writes
+themselves). [run_recovery.md](run_recovery.md) says what is on disk when; a run asks for the earlier behaviour with
+
+```yaml
+storage:
+  call_journal: every            # the default is blocks
+```
+
+which writes each record at once: for a likelihood that kills its process inside evaluations shorter than a second
+or so, where the block would lose the fatal point. Why blocks: on a cluster's shared file system a forced
+write was measured at 0.04 to 0.2 s and can take far longer, which is nothing against an evaluation of 20 s and a
+large part of one of 0.9 s, and a batch waits for its slowest rank. `objective_calls/summary.json` says under
+`writing` what the journals cost a run.

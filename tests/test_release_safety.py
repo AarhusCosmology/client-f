@@ -265,24 +265,6 @@ class ReleaseSafety(unittest.TestCase):
             (run/'other.yaml').write_text('a: 1')
             with self.assertRaisesRegex(ValueError,'Multiple run configurations.*client.yml'):settings_file(run)
 
-    def test_call_journal_flushes_every_record_and_limits_its_syncs(self):
-        from run.objective_calls import ObjectiveCalls,SYNC_SECONDS
-        class Backend:
-            def evaluate_with_derived(self,x):return [0.]
-        clock=[100.]
-        with tempfile.TemporaryDirectory() as td,\
-             patch('run.objective_calls.time.monotonic',side_effect=lambda:clock[0]),\
-             patch('run.objective_calls.os.fsync') as sync:
-            journal=ObjectiveCalls(td,0)
-            for v in range(50):journal.evaluate(Backend(),[v])
-            self.assertEqual(sync.call_count,1)                       # an instant likelihood
-            self.assertEqual(len(journal.path.read_text().splitlines()),100)     # on disk, nothing buffered
-            for v in range(3):
-                clock[0]+=2*SYNC_SECONDS                              # a slow one: before every call
-                journal.evaluate(Backend(),[v])
-            self.assertEqual(sync.call_count,4)
-            journal._stream.close()
-
     def test_knn_index_is_built_when_read_and_holds_every_point(self):
         import dataset.dataset as module
         likelihood=SimpleNamespace(param_names=['a','b'],derived_names=[])

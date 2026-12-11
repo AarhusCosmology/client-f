@@ -528,10 +528,16 @@ read [docs/run_recovery.md](docs/run_recovery.md). Keep these:
   `posterior_chains/`) as it finds it, with a note in the record: those are rewritten
   without the run lock, cannot be put back as they were, and a start that refused them
   could never be got past.
-* The call journal (`run/objective_calls.py`) flushes every record, so that a likelihood that kills its process leaves them
-  behind, and syncs at most once a second, before a call. Syncing every record through its own open and close cost 3.8 ms per
-  evaluation on a laptop's disk (19 us now), which is what an analytic design of many points notices, and a slow likelihood
-  is still synced before every call.
+* The call journal (`run/objective_calls.py`) is written in blocks (`storage.call_journal: blocks`): a rank keeps its
+  records and writes and syncs them together when its share of a batch is done (`client.evaluate_true` and the audit's
+  batches, in a `finally`), after an exception, and before a call when a block is due, which is `SYNC_SECONDS` after the
+  last and never before the last block's cost is `IO_SHARE` of the time since. Keep these: an evaluation longer than
+  that wait has its start record on disk before it begins; an exception is on disk before it is raised;
+  `summarize` writes this process's pending records first and takes each journal's counts from `rank*.counts.json`
+  only while they were taken at the journal's present length; the time of a block is taken after it, so a slow disk
+  lengthens the wait and is not hit again at once. `call_journal: every` flushes each record and syncs at most once
+  a second, as runs did before 11 December 2026 (a forced write was 0.04 to 0.2 s on a cluster's shared file system,
+  and all journals were read again after every acquisition). `tests/test_call_journal.py` guards this.
 * `tests/test_run_recovery.py` and `tests/pipeline_recovery_smoke.py` (five runs through the
   command line, each once refused) cover this, and `tests/mpi_loop_recovery_smoke.py` runs
   the loop itself on two ranks, killed inside an acquisition and continued twice.

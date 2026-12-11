@@ -36,6 +36,11 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   of your own that opens `data_it_N.csv` must read the set through `run/layout.py` (`training_set(RUN, N)`) instead, or the
   run must say `storage: {training_sets: cumulative}`. A run continued from an older one writes increments from then on.
 - Networks are saved without the optimizer's state; nothing loaded it.
+- The journal of true calls (`objective_calls/rank*.jsonl`) is written in blocks (`storage.call_journal: blocks`,
+  11 December 2026): the records and their format are the same, but a record reaches the disk with its block, not
+  one by one, and each journal has its counts beside it (`rank*.counts.json`). A likelihood that kills its process
+  inside evaluations shorter than a second or so needs `storage: {call_journal: every}` for its last point to be
+  on disk.
 - `run.json` names the commit of the checkout at the start of the job (`client.commit`), with `client.changed_to` when
   the checkout was changed under the running job and `client.earlier` for the commits of earlier jobs (9 December
   2026). Before, every rewrite took the checkout's commit of that moment, so a sync during a run changed the record.

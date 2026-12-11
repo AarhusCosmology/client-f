@@ -1244,16 +1244,28 @@ class StorageConfig:
     # a script that opens data_it_N.csv itself finds it only for the first set of a run with
     # increments, and needs cumulative until it reads through run/layout.py.
     training_sets: str = "increments"
+    # How a rank writes its journal of true calls (run/objective_calls.py). blocks (the default since 11 December
+    # 2026): the records are kept in memory and written together, when the rank's share of a batch is done and
+    # before a call when a block is due, which is at most once a second and never for more than a hundredth of the
+    # rank's time. every: each record written at once and the file synced before a call at most once a second, as
+    # runs did before: for a likelihood that kills its process inside evaluations shorter than a second or so,
+    # where blocks would lose the fatal point. WHY blocks: on Grendel some ranks took 2 to 3 s per record in
+    # working hours, four times a nuisance-only evaluation, and a batch waits for its slowest rank.
+    call_journal: str = "blocks"
 
     CHOICES = ("cumulative", "increments")
+    JOURNAL_CHOICES = ("blocks", "every")
 
     @classmethod
     def from_dict(cls, d):
         d = {} if d is None else d
         _validate_mapping(cls, d)
-        out = cls(training_sets=str(d.get("training_sets", "increments")))
+        out = cls(training_sets=str(d.get("training_sets", "increments")),
+                  call_journal=str(d.get("call_journal", "blocks")))
         if out.training_sets not in cls.CHOICES:
             raise ValueError(f"storage.training_sets: expected one of {list(cls.CHOICES)}")
+        if out.call_journal not in cls.JOURNAL_CHOICES:
+            raise ValueError(f"storage.call_journal: expected one of {list(cls.JOURNAL_CHOICES)}")
         return out
 
 

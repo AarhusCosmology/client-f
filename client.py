@@ -129,9 +129,19 @@ def evaluate_true(likelihood, samples):
     kept at no extra cost. Workers get empty arrays back, as from
     broadcast_and_evaluate.
     """
-    inputs, values = broadcast_and_evaluate(samples=samples, evaluator=_evaluator(likelihood))
+    try:
+        inputs, values = broadcast_and_evaluate(samples=samples, evaluator=_evaluator(likelihood))
+    finally:
+        _journal_written(likelihood)
     targets, derived = likelihood.split_evaluations(values)
     return inputs, targets, derived
+
+
+def _journal_written(likelihood):
+    """This rank's share of a batch is done: its call journal writes what it holds (run/objective_calls.py)."""
+    journal = getattr(likelihood, "_client_calls", None)
+    if journal is not None:
+        journal.write()
 
 
 def _evaluator(likelihood):
@@ -223,8 +233,11 @@ def audit_network(cfg, likelihood, master, run_audit=False, evaluation_journal=N
     from utils.mpi_utils import _MESSAGE_TOLD, broadcast_and_evaluate_checked
 
     def batch(points):
-        x, values, errors = broadcast_and_evaluate_checked(
-            points, _evaluator(likelihood), 1 + likelihood.n_derived)
+        try:
+            x, values, errors = broadcast_and_evaluate_checked(
+                points, _evaluator(likelihood), 1 + likelihood.n_derived)
+        finally:
+            _journal_written(likelihood)
         y, d = likelihood.split_evaluations(values)
         return x, y, d, errors
 
@@ -539,7 +552,7 @@ def run_client(args):
 
     from run.objective_calls import ObjectiveCalls
     from utils.mpi_utils import _get_rank
-    likelihood._client_calls = ObjectiveCalls(run.run_dir, _get_rank())
+    likelihood._client_calls = ObjectiveCalls(run.run_dir, _get_rank(), every=cfg.storage.call_journal == "every")
     if master:
         from run.identity import identity, verify
         verify(run.run_dir, identity(likelihood, cfg), new=run.is_new,

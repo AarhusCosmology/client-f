@@ -162,6 +162,13 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   of the training sets of the October–November 2026 runs; `cumulative` writes every set whole, as before); `python client.py index RUN` and `RUN/run.json` list what a run
   holds per iteration; the true stages of a new profile study keep their nodes in one journal instead of a file per
   node ([guide](docs/run_files.md)).
+- **The journal of true calls is written in blocks** (`storage.call_journal: blocks`, the default; `every` writes each
+  record at once, as before). It was the one thing written per evaluation on every rank: on a cluster's shared file system a
+  forced write took 0.04 to 0.2 s, up to a fifth of a 0.9 s evaluation, and one that took longer than a second was
+  repeated before every call; a batch waits for its slowest rank. A rank now
+  writes when its share of a batch is done and before a call when a block is due, for at most a hundredth of its
+  time; the counts per stage are kept beside each journal, so the journals are no longer read again after every
+  acquisition ([guide](docs/run_files.md), [what is on disk when](docs/run_recovery.md)).
 
 ## Deliberately not here
 

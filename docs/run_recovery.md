@@ -85,10 +85,19 @@ path that cannot certify that its phases completed.
 
 Ordinary pipeline evaluations are recorded under `objective_calls/rank*.jsonl`, with a
 start record before invocation and either a returned value/status or an exception record.
+A rank writes its records in blocks (since 11 December 2026): when its share of a batch is
+done, after an exception, and before a call when a block is due, which is a second after the
+last one and never so often that writing takes more than a hundredth of the rank's time. An
+evaluation longer than that wait therefore has its start record on disk before it begins; a
+shorter one that kills its process takes the records since the last block with it. For such a
+likelihood `storage: {call_journal: every}` writes each record at once, as runs did before.
+The counts of each journal are kept beside it (`rank*.counts.json`) and are used while they
+hold for the journal as it is; otherwise the journal itself is read.
 Design, injection, acquisition, boost and audit stages are distinct. Records preserve all
 finite native and derived returns, and identify nonfinite and refused results.
 `objective_calls/summary.json` sums these records by stage; an unfinished call remains
-visible. Its cache/import counters refer to CLiENT's ordinary pipeline, which introduces no
+visible. Its `writing` entry says what the journals cost: the blocks written and the seconds
+they took, over all ranks and for the rank that spent longest. Its cache/import counters refer to CLiENT's ordinary pipeline, which introduces no
 objective cache. Backend-internal reuse is not measured. Calls made before a run had journals
 are not estimated. These are **objective-level attempts**, not counts of internal C++ computations.
 Profile workflows retain their own import/cache/attempt ledgers.
