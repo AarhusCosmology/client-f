@@ -1,0 +1,386 @@
+sampling.modes
+==============
+
+.. py:module:: sampling.modes
+
+.. autoapi-nested-parse::
+
+   The modes of a posterior that a T = 1 chain cannot travel between, and T = 1 samples and the
+   evidence of each. For a surrogate network: no true calls.
+
+   A tempered chain (the loop's acquisition chain) visits every mode; its split between them is
+   not a good estimate of their weights at T = 1, and a T = 1 chain stays where it starts. So:
+
+     1. an ensemble started on the tempered chain is cooled to T = 1, and every walker then
+        climbs to its local maximum (projected gradient ascent, as the audit's search);
+     2. two maxima are in the same mode when the straight path between them never dips more than
+        ``barrier`` log-units below the lower of the two; the connected groups are the modes, and a
+        walker belongs to the mode of its maximum (groups holding less than ``min_share`` of the
+        walkers are dropped and reported). The maxima, not the walkers, are compared: a walker of
+        a T = 1 chain sits some ndim/2 log-units under its peak, which hides a barrier of that
+        size, and one stranded on the barrier would join the two sides;
+     3. each mode gets its own T = 1 chain, started on its walkers and kept in its region (the
+        region of a mode: where its Gaussian, fitted to its T = 1 walkers, is the nearest);
+     4. the evidence of each mode, the integral of exp(log-likelihood) over its region, by bridge
+        sampling between the mode's chain and a Gaussian mixture fitted to the walkers of one half
+        of it, bridged with the other half (with bridge_split="ensembles", the chain runs as
+        independent ensembles and the halves are halves of them). The weights of the modes are the
+        ratios of the evidences.
+
+   With one mode, steps 1 and 3 are a T = 1 chain and step 4 its evidence.
+
+   Step 2 by measured mixing (``mixing``, opt-in). A fixed ``barrier`` stands in for "a T = 1 chain
+   cannot travel between them", and how high a barrier a chain crosses depends on the dimension:
+   measured with this module's own chain on two equal Gaussians, 512 walkers and 10 000 steps
+   still mix across 6 log-units with 16 parameters and no longer across 3 to 4 with 58. With
+   ``mixing`` set, the maxima are first grouped with a low ``candidate_barrier`` (dips under it are
+   the network's own wiggles) into candidate basins, a free T = 1 chain of the same length as the
+   modes' chains is run over all of them, and two basins are one mode when that chain forgets
+   which of the two it started in: with a = P(in A at t + lag | in A at t) and b = P(in A at
+   t + lag | in B at t), both among the walkers found in A or B at t + lag, the memory a - b is 1
+   for basins that never exchange a walker and 0 for basins that exchange them freely. It is
+   measured at half the chain's length and squared (what is left after the whole chain); basins
+   whose memory is at most ``mixing`` are merged. The chain, the walkers and the number of steps
+   are the ones the modes will be sampled with, so the answer is about them. Where a walker is, is
+   decided by letting it climb: it is in the basin of the highest maximum the point it reaches is
+   joined to, the rule by which the candidate basins place a stalled climb (assign_basins).
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   sampling.modes.BOX_RATES
+   sampling.modes.WHITENED_RATES
+   sampling.modes.ENSEMBLE_PAIRINGS
+   sampling.modes.MIRROR_CORRELATION
+   sampling.modes.ERROR_TIME_BLOCKS
+
+
+Exceptions
+----------
+
+.. autoapisummary::
+
+   sampling.modes.NoModeFound
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   sampling.modes.Regions
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   sampling.modes.split_evenly
+   sampling.modes.as_numpy
+   sampling.modes.climb
+   sampling.modes.whitening
+   sampling.modes.within_basin_frame
+   sampling.modes.find_modes
+   sampling.modes.find_basins
+   sampling.modes.mixing_memory
+   sampling.modes.assign_basins
+   sampling.modes.bridge_log_evidence
+   sampling.modes.mode_log_evidence
+   sampling.modes.modes_by_mixing
+   sampling.modes.cooled_peaks
+   sampling.modes.posterior_modes
+
+
+Module Contents
+---------------
+
+.. py:exception:: NoModeFound
+
+
+
+   No group of cooled walkers reaches min_share: the network has no mode to draw posterior
+   samples from. Seen on a network far from converged, whose surface is so rough that nearly
+   every walker climbs to a maximum of its own.
+
+
+.. py:function:: split_evenly(n, parts)
+
+   n as ``parts`` whole numbers that differ by at most one, the larger ones first.
+
+
+.. py:function:: as_numpy(predict)
+
+   A TensorFlow log-likelihood (n, ndim) -> (n,) as a NumPy function, evaluated in batches.
+
+
+.. py:data:: BOX_RATES
+   :value: (0.01, 0.0001)
+
+
+.. py:data:: WHITENED_RATES
+   :value: (0.3, 1e-05)
+
+
+.. py:function:: climb(predict, points, lower, upper, steps=600, rates=None, whiten=False, frame=None)
+
+   The local maximum each point climbs to: Adam, projected onto the box, the step shrinking
+   from rates[0] to rates[1]; the highest point visited is returned.
+
+   whiten=False: Adam in box units, rates BOX_RATES unless given. whiten=True: Adam in
+   coordinates whitened by the points' own spread, x = lower + width (m + L v) with m and L L^T
+   the mean and covariance of the points in box units, rates WHITENED_RATES (in units of that
+   spread) unless given; after each step the point is put back into the box and v follows it.
+   With fewer than 2 (ndim + 1) points the climb is in box units (whitening() says when).
+   frame: (mean, lower Cholesky factor) in box units to whiten by instead of the points' own
+   spread (the mixing test's within-basin frame, within_basin_frame); implies whiten.
+
+   Why whitened (acquisition.boost.climb, the default since 7 December 2026): Adam scales each
+   box coordinate on its own, and cannot follow a posterior whose widths differ by orders of
+   magnitude along directions that are not the box's axes. Measured on the twisted Gaussians of
+   the dimension-scaling study (widths 0.1 to 10 along random directions, box +-10 marginal sd;
+   512 exact posterior draws climbing, the exact likelihood): in box units the climbs ended a
+   median 16 log-units under the maximum at 40 parameters with one twisted pair (3 of 512
+   within the boost's barrier of 4), 1.5 for the plain Gaussian, 4.3 for the Gaussian at 80; the
+   runs' boosts dropped 400-500 of their 512 cooled walkers at 40 parameters and found no mode
+   at all in 17 of 30 iterations of the two twisted runs. Whitened, every climb ended within
+   the barrier at 10 to 160 parameters, the median within 1e-7 of the maximum (box units: 0 to
+   10 of 512 within it at 160). The steps: (0.01, 1e-4) in whitened units
+   travel too little (40 parameters, one pair: median 2 under the maximum); (0.3, 1e-5) also
+   brings walkers three times as widely spread as the posterior within the barrier (464-505 of
+   512 at 10 to 160 parameters); (1, 1e-5) and (3, 1e-5) overshoot on the curved ridges.
+
+
+.. py:function:: whitening(start, floor=1e-10)
+
+   (mean, lower Cholesky factor of the covariance) of points in box units, for
+   climb(whiten=True); None with fewer than 2 (ndim + 1) points, or when the covariance is not
+   positive definite. ``floor`` is added to the variances (box units squared, a spread of 1e-5 of
+   the box): walkers piled on a bound in one coordinate do not make the factor singular.
+
+
+.. py:function:: within_basin_frame(points, labels, lower, upper, floor=1e-10)
+
+   (mean, lower Cholesky factor) in box units of the spread of ``points`` about the mean of
+   their own basin (``labels``, -1: left out), pooled over the basins: the frame climb() whitens
+   by in the mixing test. The points' own spread, which whitening() takes, is set by the
+   distance between the modes when there are several; a climb whose first steps are a fraction
+   of that is thrown from one mode into the other (on a 16-parameter SINU network about 5% of
+   the climbs, 8 December 2026). None when there are too few points or the covariance is not
+   positive definite (whitening()'s rule).
+
+
+.. py:function:: find_modes(values, points, barrier, min_share=0.02, interior=8)
+
+   Labels 0, 1, ... of ``points`` (local maxima), by size; -1 for points of groups below
+   min_share. Returns (labels, number of modes).
+
+
+.. py:function:: find_basins(values, points, barrier, interior=8, return_maxima=False)
+
+   The candidate basins of the mixing test: ``points`` (local maxima) grouped as in find_modes
+   with a low ``barrier``, but nothing is dropped. A stalled climb goes to the basin of the
+   highest point it is joined to (it lies on that hill; left out of the grouping, it cannot
+   join two hills). Returns (labels 0, 1, ... by size, number of basins, dips): dips[a, b]
+   is the smallest dip found on a straight path between a maximum of a and one of b; with
+   return_maxima also which of ``points`` are maxima (not stalled climbs), for assign_basins.
+
+
+.. py:function:: mixing_memory(labels, lag, basins=None)
+
+   How much a chain remembers, ``lag`` stored steps later, which of two basins it was in.
+
+   labels: (stored steps, walkers) basin of every walker at every stored step (-1: none).
+   Returns (memory, counts): counts[a, b] is the number of (step, walker) pairs found in a
+   and, ``lag`` steps later, in b; memory[a, b] = counts[a, a] / (counts[a, a] + counts[a, b])
+   - counts[b, a] / (counts[b, a] + counts[b, b]), 1 when no walker changes between a and b,
+   0 when where a walker is does not depend on where it was (nan when one of the two was
+   never occupied).
+
+
+.. py:function:: assign_basins(predict, values, points, peaks, basin, lower, upper, rng, representatives=48, interior=8, chunk=1024, whiten_climb=True, maxima=None, barrier=1.0, frame=None)
+
+   The basin each of ``points`` lies in: every point climbs, and is placed by the rule
+   find_basins places a stalled climb by. It takes the basin (``basin``, >= 0, of the known
+   ``peaks``) of the highest maximum it is joined to: the straight path from it to that maximum
+   dips no more than ``barrier`` (the candidate barrier) under the lower of the two ends. Joined
+   to none, it takes the basin of the maximum to which the path dips least. Up to
+   ``representatives`` maxima stand for a basin, the highest among them, so that a long ridge is
+   not judged from its summit alone. maxima: which of ``peaks`` are maxima (find_basins(...,
+   return_maxima=True)); stalled climbs among the peaks do not stand for a basin (one that
+   has nothing else keeps its highest point). frame: whiten the climbs by this frame
+   (within_basin_frame) instead of the points' own spread. Returns (labels, dips): the dip to the maximum
+   chosen, at least 0, over ``barrier`` when the point is on a hill none of the known maxima is
+   on.
+
+   Before 8 December 2026 every peak stood for its basin and the basin was the one with the
+   smallest dip, counted from the lower end and not clipped at 0. A path from a summit down to
+   a stalled climb far down a slope never falls under that climb, so its "dip" is negative,
+   and the basin holding the lowest stalled climb took nearly every position: on a 22-parameter
+   axion network (H0WC comb) only 21% of the basins' own maxima were placed in their own
+   basin, one basin of 43 cooled walkers took 6704 of 8192 positions, basins that got none had
+   no measured memory ("0 of 0 walker positions") and stayed separate modes, 4 in all. With
+   this rule 98.6% of the peaks (all the maxima) are placed in their own basin, and the same
+   chain mixed the 20 basins into one mode.
+
+
+.. py:class:: Regions(clouds, lower, upper, groups=None)
+
+   The box divided among the modes: a point belongs to the mode whose Gaussian (mean and
+   covariance of its T = 1 walkers, in box units) is nearest in Mahalanobis distance plus
+   log-determinant. Between well separated modes the boundary runs through the barrier, where
+   there is no posterior to speak of, so its exact course does not matter.
+
+
+   .. py:attribute:: groups
+
+
+   .. py:method:: labels(points)
+
+
+   .. py:method:: labels_tf(x)
+
+
+.. py:data:: ENSEMBLE_PAIRINGS
+
+.. py:data:: MIRROR_CORRELATION
+   :value: 0.15
+
+
+.. py:data:: ERROR_TIME_BLOCKS
+   :value: 20
+
+
+.. py:function:: bridge_log_evidence(x, f, values, inside, lower, upper, components, rng, n=20000, widen=1.3, repeats=3, walkers=None, return_error=False, split='walkers', ensembles=2)
+
+   log of the integral of exp(values) over the region ``inside``, from samples x of
+   exp(values) there (f = values(x)): bridge sampling (Meng and Wong) against a Gaussian
+   mixture fitted to one half of the samples, widened, and cut to the region, with n samples
+   of the other half. Returns the mean over ``repeats`` halvings, their spread, and the
+   efficiency of the mixture as an importance proposal (1: it is the posterior; near 0: do
+   not trust the number); with ``return_error``, also the standard error of the mean.
+
+   The spread is the standard deviation of three halvings of one chain, which share its noise:
+   it is not an error. On network 14 of the 44-parameter Euclid e2e run (24 chains of a boost's
+   settings, 4 December 2026) it went from 0.0009 to 0.027, where the chains' ln Z scatter by
+   0.0105. The error is the delta-method error of the mean over the halvings (Fruhwirth-Schnatter
+   2004): the noise of the mixture's draws, which are independent (with that of the share of them
+   inside the region, which normalises the mixture there), and that of the chain, from
+   the scatter between its walkers. Every walker of an ensemble chain is a chain of its own, and
+   what it contributes over all its stored rows holds its whole autocorrelation, without an
+   estimate of the autocorrelation time. A walker's contributions to the halvings are summed
+   before the scatter is taken, which counts the chain they share. One walker: 20 consecutive
+   blocks of its rows instead (batch means); no ``walkers``: independent rows. It costs nothing
+   beyond the estimate, draws no random numbers and changes neither the estimate nor the spread.
+   On those 24 chains it was 0.0093 to 0.0103 (0.0097 in rms). It reads 5 to 10% low there and on
+   AR(1) chains (tests/test_bridge_error.py): the halvings' mixtures, each fitted to walkers the
+   other halvings bridge with, couple the halvings a little beyond the walkers they share, at
+   second order, which the error leaves out, as it leaves out the noise of the fit itself.
+
+   The mixture must not have seen the samples it is bridged with: a mixture fitted to points
+   lies higher at them than at other draws of the posterior, and the estimate comes out low.
+   For x from an ensemble chain, pass ``walkers``, its number of walkers, with the rows as
+   chain().reshape(-1, ndim) gives them (stored step, then walker): the mixture is fitted to
+   the walkers of one random half and bridged with the others, a new halving at every repeat
+   (one walker: the first and the second half of its steps). Random rows, the halves until
+   21 November 2026, share their points where the autocorrelation time spans many stored
+   rows: on two 44-parameter Euclid networks (512 walkers, 10 000 steps, an autocorrelation
+   time of 675 steps) they gave ln Z 0.27 and 0.26 below halves by walker, halves by time and
+   importance sampling (docs/boost.md, "Weights"). Without ``walkers`` the rows are taken to be
+   independent draws and halved at random, as before.
+
+   Halves by walker are not quite independent either: the stretch move ties a walker to its
+   partners, and the empirical second moments of two random halves of an AIES chain's walkers
+   correlate by 0.024 +- 0.003 (44-parameter Gaussian, 512 walkers, 10 000 steps; the means not
+   at all). The mixture fitted to one half sits a little high at the other's samples, and the
+   estimate reads low by about two thirds of its error: 0.0035 +- 0.0005 in the box, 0.0038 +- 0.0006 for
+   a Gaussian the box cuts (4 December 2026). ``split`` chooses the halves of a chain of walkers:
+   "walkers" (the default) as above; "time", the fit's walkers over one half of the stored steps
+   and the others over the other half, which removes only half of the bias (the coupling lasts
+   long) and scatters 1.3 to 1.7 times more; "ensembles", for a chain of ``ensembles`` (2 or 4)
+   independent ensembles (an AIES sampler with groups=ensembles, sampling/aies.py), the mixture
+   fitted to half of them and bridged with the others, both ways and, for 4, all three pairings
+   in turn. Nothing couples those halves: no bias (-0.0003 +- 0.0005, +0.0007 +- 0.0008). A
+   halving and its mirror (fitted to A and bridged with B, and the reverse) share no walker but
+   correlate through the second-order products of fit and sample fluctuations; the error adds
+   MIRROR_CORRELATION (0.15) of their variances for each such pair, measured on two Gaussians.
+
+
+.. py:function:: mode_log_evidence(k, *arguments, **options)
+
+   bridge_log_evidence of mode k, or a stop before any true call: all the modes' weights are
+   fractions of one sum, so one that is not finite leaves none of them known.
+
+
+.. py:function:: modes_by_mixing(predict, values, peaks, at_one, lower, upper, *, mixing, candidate_barrier, barrier, min_share, walkers, steps, rng, log=print, whiten_climb=True)
+
+   Step 2 by measured mixing (see the module text). Returns (labels of the walkers, number
+   of modes, clouds of the candidate basins, mode of every basin, report).
+
+
+.. py:function:: cooled_peaks(predict, lower, upper, tempered, temperature, walkers=512, cool_steps=2000, seed=None, whiten_climb=True)
+
+   Where the walkers of a chain at ``temperature`` end when cooled to T = 1 and climbed, and
+   the cooled walkers themselves: (summits, walkers), each (walkers, ndim). The first steps of
+   posterior_modes, walker for walker with the same seed, without its grouping, sampling and
+   evidences: for the audit's chain search (training/audit.py, audit_optima's ``peaks``), which
+   asks only whether the chain reaches a maximum that the audit's own climbs do not.
+
+
+.. py:function:: posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0, min_share=0.02, walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print, mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split='walkers', bridge_ensembles=None, chain_sampler='aies', hmc_iterations=500, hmc_warmup=300, hmc_max_blocks=10, hmc_fallback_leapfrog=64, whiten_climb=True)
+
+   The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
+
+   predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
+   ``temperature`` (at least ``walkers`` of them are used). Returns (modes, info): modes is a list,
+   heaviest first, of dicts with x (samples, float32), f (predict at them), log_evidence,
+   log_evidence_error (its standard error), log_evidence_spread (the spread of the bridge's
+   halvings), efficiency, weight, walkers; info has the temperatures, the number of
+   walkers dropped and the shares of dropped groups.
+
+   mixing: None (the default) groups the maxima with the fixed ``barrier``. A number in (0, 1)
+   decides instead by a free T = 1 chain between candidate basins (``candidate_barrier``): two
+   basins are one mode when the memory left after ``steps`` steps is at most ``mixing``; info then
+   has the test under "mixing".
+
+   mode_depth: None (the default) keeps every mode. A number of log-units: a mode whose highest
+   maximum lies more than that below the highest mode's is left out before its chain is run,
+   and counted in info["deep_modes"] (acquisition.boost.mode_depth). In the axion run the first
+   boost of a branch, searched over the whole box, found a "mode" 1030 below the posterior's,
+   in a corner where the likelihood refuses every point, and spent half the boost there.
+   "auto": temperature * ndim / 2, the depth of the tempered chain's own reach (84 for the
+   axion run's 24 parameters at T = 7).
+
+   bridge_split: how each mode's chain is halved for its bridge estimate (bridge_log_evidence's
+   split). "walkers" (the default, 3 halvings) as until now; "time" with 4 halvings; "ensembles"
+   on a chain of ``bridge_ensembles`` (2 or 4) independent ensembles (an AIES sampler with
+   groups=...), with 4 halvings for 2 and 6 for 4; None: 4 where each ensemble keeps at least
+   2 ndim walkers, else 2 (acquisition.boost.bridge_split, bridge_ensembles).
+
+   chain_sampler: the sampler of each mode's T = 1 chain (acquisition.boost.sampler). "aies"
+   (the default): ``steps`` steps after steps / 5 of burn-in, every 20th stored. "hmc": the walkers
+   as independent HMC chains (sampling/hmc.py), ``hmc_iterations`` iterations after a warm-up of
+   ``hmc_warmup`` (step size, mass matrix, trajectory length), every iteration stored. While the
+   walkers fail the checks between them (sampling/hmc.py, walker_settling), they run another
+   ``hmc_iterations`` and only the last are kept, up to ``hmc_max_blocks`` such blocks (1: never
+   extended). The cooling, the climbs and the mixing test use AIES either way. The walkers of an
+   HMC chain are independent once the warm-up is over, so the bridge's halves by walker share
+   nothing. hmc_fallback_leapfrog: a mode whose HMC warm-up needs more leapfrog steps per
+   iteration than this (from its second metric window on, or for the chain itself) is run by
+   AIES instead, as with chain_sampler "aies" (the mode's record then has sampler "aies" and
+   hmc_fallback); None: never. On the axion truth's network 10 (22 parameters, 7 December 2026)
+   four modes of 0.03-0.3% of the evidence, each a sliver of region next to the main mode
+   (their means within about 1 sd of its, their widths 0.6-0.8 of its), took a step of 0.001
+   against the main mode's 0.17: 125 leapfrog steps per iteration against 5, 40 times the main
+   mode's time each, and none settled, so their blocks ran to hmc_max_blocks and the boost
+   stalled. The published networks' modes needed 2-34 (one of 0.5% of the evidence, 92).
+
+   whiten_climb: the walkers climb in coordinates whitened by their own spread (True, the
+   default; acquisition.boost.climb: whitened) or in box units (False; climb: box, as before 7
+   December 2026), see climb. info["climb"] says which was used.
+
+
