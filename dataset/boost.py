@@ -83,13 +83,19 @@ def split_by_shares(n, shares):
     return counts.tolist()
 
 
-def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, log=print, dataset=None):
+def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, log=print, dataset=None,
+               clusters=None):
     """Draw up to config.n points; optionally apply posterior density filtering.
 
     The default samples equally from each mode. Filtered counts can differ and
     underfill. Returns (points, draw); finish_boost receives the true values.
+
+    clusters (acquisition.fast_slow.boost_k; dict with k, slow, steps): the n points are n / k
+    drawn as before, each then the first of a cluster of k that share its slow coordinates
+    (dataset/fast_slow.py; the others from exp(predict) at those coordinates, T = 1).
     """
     rng = np.random.default_rng(seed)
+    n = config.n if clusters is None else -(-config.n // clusters["k"])
     modes, info = posterior_modes(
         predict, lower, upper, tempered, temperature, barrier=config.barrier,
         min_share=config.min_share, walkers=config.walkers, cool_steps=config.cool_steps,
@@ -116,7 +122,7 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
             raise ValueError("filtered boost requires the current training dataset")
         from dataset.posterior_boost import select_posterior_boost
         selected, selection = select_posterior_boost(
-            dataset, [m["x"] for m in modes], config.n,
+            dataset, [m["x"] for m in modes], n,
             seed=seed, pool_factor=config.pool_factor,
             **({} if shares is None else {"shares": shares}))
         # Keep the mode membership of the sampled states, not a new classifier.
@@ -138,9 +144,9 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
             raise RuntimeError("selected boost coordinates lost their sampled mode membership")
         if "pool_factor_used" in selection:
             log(f"   density filter: {selection['distinct_states']} distinct states, too few for a pool of "
-                f"{config.pool_factor} x {config.n} and a reference sample: pool factor {selection['pool_factor_used']}")
-        log(f"   density filter: {len(selected)}/{config.n} accepted; no unweighted evidence correction")
-    counts = split_evenly(config.n, len(modes)) if shares is None else split_by_shares(config.n, shares)
+                f"{config.pool_factor} x {n} and a reference sample: pool factor {selection['pool_factor_used']}")
+        log(f"   density filter: {len(selected)}/{n} accepted; no unweighted evidence correction")
+    counts = split_evenly(n, len(modes)) if shares is None else split_by_shares(n, shares)
     for k, (mode, count) in enumerate(zip(modes, counts)):
         if config.density_filter:
             break
@@ -161,11 +167,56 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
     if shares is not None:
         for entry, share in zip(summary, shares):
             entry["share"] = float(share)
+    cluster_reports = None
+    if clusters is not None:
+        cluster_reports = _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log)
     points = np.concatenate(points).astype(np.float32)
     log(f"   {len(points)} boost points: {', '.join(str(int(np.sum(np.concatenate(label) == k))) for k in range(len(modes)))} per mode")
     return points, dict(points=points, predicted=np.concatenate(predicted).astype(float),
                         label=np.concatenate(label), modes=summary, info=info,
-                        selection=selection, evidence_correction_valid=not config.density_filter)
+                        selection=selection,
+                        # a cluster's members are not independent draws: no unweighted correction from them either
+                        evidence_correction_valid=not config.density_filter and clusters is None,
+                        **({} if clusters is None else {"clusters": dict(k=int(clusters["k"]), modes=cluster_reports)}))
+
+
+def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log):
+    """acquisition.fast_slow.boost_k: every drawn point becomes the first of a cluster of k, in place in the
+    per-mode lists points, predicted and label. A mode's members come from exp(predict) at their seed's slow
+    coordinates, by the chain of dataset/fast_slow.py about the conditional Gaussian of that mode's own samples (of
+    all the modes' samples where a mode has too few for a covariance). Returns the chains' reports, one per mode."""
+    from dataset.fast_slow import draw_clusters, reference_from_chain
+
+    k, slow, steps = int(clusters["k"]), np.asarray(clusters["slow"], int), int(clusters["steps"])
+    lower, upper = np.asarray(lower, float), np.asarray(upper, float)
+
+    def density(x):
+        return np.asarray(predict(np.asarray(x, np.float32)), float).reshape(-1)
+
+    pooled, reports = None, []
+    for m, mode in enumerate(modes):
+        if not len(points[m]):
+            reports.append(None)
+            continue
+        try:
+            reference = reference_from_chain(mode["x"], slow, rng)
+        except ValueError:
+            if pooled is None:
+                pooled = reference_from_chain(np.concatenate([other["x"] for other in modes]), slow, rng)
+            reference = pooled
+        members, report = draw_clusters(density, points[m], reference, lower, upper, k, steps, rng)
+        seeds = np.array(points[m])
+        points[m] = members.astype(np.float32)
+        points[m][::k] = seeds                      # the drawn points themselves, to the last digit
+        values = density(points[m])
+        values[::k] = predicted[m]
+        predicted[m] = values
+        label[m] = np.repeat(label[m], k)
+        reports.append(report)
+        log(f"   mode {m + 1}: {len(seeds)} posterior points, each the first of a cluster of {k} "
+            f"(chain of {steps} steps between members: acceptance {report['acceptance']:.2f}, a member against the "
+            f"one before {report['cosine_next']:+.2f}, against the first {report['cosine_last']:+.2f})")
+    return reports
 
 
 def boost_report(draw, truth, ignore=None, zero_density=None):

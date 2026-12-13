@@ -168,10 +168,21 @@ def _requested_schedule():
     return requested if requested in ("static", "chunked") else None
 
 
-def _evaluate_chunked(comm, points, total, evaluator, start_time):
+def _split(points, parts, group=1):
+    """`points` in `parts` contiguous slices, as np.array_split, cut only between groups of `group` consecutive rows
+    (acquisition.fast_slow: a cluster's members share their slow coordinates, and the reuse of the slow calculation
+    needs them one after the other on one rank). A last, shorter group stays whole as well."""
+    if group <= 1:
+        return np.array_split(points, parts, axis=0)
+    groups = -(-len(points) // group)
+    return [points[share[0] * group:(share[-1] + 1) * group] if len(share) else points[:0]
+            for share in np.array_split(np.arange(groups), parts)]
+
+
+def _evaluate_chunked(comm, points, total, evaluator, start_time, group=1):
     """One contiguous slice per rank: a single scatter and gather, no per-point barrier."""
     size = comm.Get_size()
-    chunks = np.array_split(points, size, axis=0) if is_master() else None
+    chunks = _split(points, size, group) if is_master() else None
     local = comm.scatter(chunks, root=0)
     report_every = max(1, len(local) // 20)
     local_values = []
@@ -190,15 +201,16 @@ def _evaluate_chunked(comm, points, total, evaluator, start_time):
     return np.array([])
 
 
-def _evaluate_static(comm, points, total, evaluator, start_time):
-    """Lock-step: scatter one slice per rank, gather, repeat. Barrier per batch."""
+def _evaluate_static(comm, points, total, evaluator, start_time, group=1):
+    """Lock-step: scatter one slice per rank, gather, repeat. Barrier per batch. With `group` a batch is one
+    group per rank in place of one point, so the barrier comes after a whole cluster."""
     size = comm.Get_size()
     gathered_values = []
-    batch_size = _progress_batch_size(size)
+    batch_size = _progress_batch_size(size) * max(1, group)
 
     for start in range(0, total, batch_size):
         end = min(start + batch_size, total)
-        chunks = np.array_split(points[start:end], size, axis=0) if is_master() else None
+        chunks = _split(points[start:end], size, group) if is_master() else None
         local_samples = comm.scatter(chunks, root=0)
         local_values = _evaluate_local(local_samples, evaluator)
         batch_values = comm.gather(local_values, root=0)
@@ -214,12 +226,16 @@ def _evaluate_static(comm, points, total, evaluator, start_time):
     return np.array([])
 
 
-def _broadcast_and_evaluate(samples, evaluator):
+def _broadcast_and_evaluate(samples, evaluator, group=1):
     """Evaluate master-owned samples across MPI ranks.
 
     `evaluator` may return a scalar or a fixed-length 1-D row, e.g.
     BaseLikelihood.evaluate_with_derived; the master's values then have shape (n,)
     or (n, k) respectively.
+
+    `group` (every rank must pass the same): consecutive rows in groups of this many are kept
+    together, in order, on one rank (_split). The values come back in the order of the samples
+    whatever it is.
     """
     comm = _get_communicator()
     if comm is None:
@@ -250,9 +266,9 @@ def _broadcast_and_evaluate(samples, evaluator):
 
     # Static unless explicitly asked for otherwise.
     if _requested_schedule() == "chunked":
-        values = _evaluate_chunked(comm, points, total, evaluator, start_time)
+        values = _evaluate_chunked(comm, points, total, evaluator, start_time, group)
     else:
-        values = _evaluate_static(comm, points, total, evaluator, start_time)
+        values = _evaluate_static(comm, points, total, evaluator, start_time, group)
 
     if is_master():
         return points, values
@@ -308,11 +324,12 @@ class EvaluationBatchError(RuntimeError):
             f"rank {e['rank']} {e['exception']}: {e['message'][:_MESSAGE_TOLD]}" for e in failures[:_FAILURES_TOLD]))
 
 
-def broadcast_and_evaluate(samples, evaluator):
+def broadcast_and_evaluate(samples, evaluator, group=1):
     """Ordinary transport with collective Python-error propagation.
 
     Each scheduled evaluation returns an object envelope, so a failure never skips
     a gather/send. Native process crashes still require an external supervisor.
+    `group`: see _broadcast_and_evaluate.
     """
     def protected(x):
         try:
@@ -327,7 +344,7 @@ def broadcast_and_evaluate(samples, evaluator):
         row[0] = record
         return row
 
-    points, envelopes = _broadcast_and_evaluate(samples, protected)
+    points, envelopes = _broadcast_and_evaluate(samples, protected, group)
     values, errors = [], []
     if is_master():
         records = np.asarray(envelopes, object).reshape(-1).tolist()

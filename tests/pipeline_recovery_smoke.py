@@ -78,8 +78,8 @@ with tempfile.TemporaryDirectory() as temporary:
     # acquisition again with the saved network.
     killer=d/'killed.py'
     killer.write_text("import sys, os\nsys.path.insert(0,"+repr(str(ROOT))+")\nimport client\noriginal=client.evaluate_true\ncalls=[]\n"
-                      "def evaluate(likelihood, samples):\n    calls.append(1)\n    if len(calls)==2:\n        os._exit(137)\n"
-                      "    return original(likelihood, samples)\nclient.evaluate_true=evaluate\nclient.main()\n")
+                      "def evaluate(likelihood, samples, **kwargs):\n    calls.append(1)\n    if len(calls)==2:\n        os._exit(137)\n"
+                      "    return original(likelihood, samples, **kwargs)\nclient.evaluate_true=evaluate\nclient.main()\n")
     plain=yaml.safe_load(cfg.read_text());del plain['acquisition']['audit']
     plain_cfg=d/'plain.yaml';plain_cfg.write_text(yaml.safe_dump(plain))
     invoke([plain_cfg,'-i',2,'-o',d/'killed'],expected=1,wrapper=killer)

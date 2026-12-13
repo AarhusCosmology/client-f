@@ -135,6 +135,16 @@ class CobayaLikelihood(BaseLikelihood):
                 raise LookupError(f"cannot resolve what {name!r} depends on")
         return [name for name in self.param_names if name in found]
 
+    def slow_parameters(self):
+        """The sampled parameters that reach a theory code, in param_names order (acquisition.fast_slow.slow:
+        auto). From Cobaya's own record of what each component depends on, the one it reuses results by: a
+        point that differs from the one before in none of these is evaluated without the theory codes, as
+        long as the earlier result is still among the few each component keeps."""
+        model = self.cobaya_model
+        theories = set(model.theory.values())
+        slow = {name for name, components in model.sampled_dependence.items() if theories & set(components)}
+        return [name for name in self.param_names if name in slow]
+
     def loglkl_and_derived(self, x):
         position = {param.name: float(value) for param, value in zip(self._params, x)}
         result = self.cobaya_model.logposterior(position, return_derived=True)

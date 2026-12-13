@@ -103,6 +103,30 @@ maximum at five networks running, where the boost points showed nothing wrong.
 - [Several trainings per network](_generated/library/docs/members.md): the method, its measurement,
   its cost and GPUs.
 
+## Fast/slow clusters for cosmological likelihoods
+
+Most parameters of a real cosmological likelihood are nuisance parameters, and a true evaluation which repeats the
+cosmology of the preceding one on its rank skips the Boltzmann code. `acquisition.fast_slow` therefore gathers the
+training points as clusters: one point chosen as before, and `k - 1` further points with its cosmology and other
+nuisance parameters, drawn from the network's own distribution there.
+
+```yaml
+acquisition:
+  n_append: 3000          # clusters per tempered batch: about as many cosmologies as a batch without clusters has points
+  fast_slow:
+    k: 4                  # points per cluster in the tempered batches
+    slow: auto            # the parameters which reach the theory code, from Cobaya's own record
+    boost_k: 4            # the boosts in clusters
+    design_k: 4           # the design in clusters
+```
+
+On real likelihoods of 16 to 152 parameters the runs with clusters handed over to their boosts earlier in wall time
+than the runs without, one run each, and they are our setting for cosmology together with no injection and
+`training.batch_size: 256`. A likelihood which calls its Boltzmann code itself needs its slow parameters named.
+
+- [Fast/slow clusters](_generated/library/docs/fast_slow.md): the method, the measured cost of a repeated
+  cosmology, the settings and the real runs.
+
 ## Preserve the experiment
 
 Keep configurations, source revision, true evaluation records and selected checkpoints together. Distinguish requested points from finite returns, imports and cache hits. A boost's true points enter the next iteration's dataset; its report records the acquisition that produced them. Preserve nonfinite/failure counts rather than silently replacing them in reported totals.

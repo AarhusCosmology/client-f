@@ -46,3 +46,8 @@ print('mpi_loop_recovery_smoke.py: passed',flush=True)
 chain=subprocess.run([sys.executable,str(root/'tests'/'mpi_audit_chain_smoke.py')],cwd=root,timeout=900)
 if chain.returncode:raise SystemExit(f'mpi_audit_chain_smoke.py: unexpected exit {chain.returncode}')
 print('mpi_audit_chain_smoke.py: passed',flush=True)
+# acquisition.fast_slow: the dispatch of clusters, and the loop on a Cobaya model whose theory code counts its
+# calculations, with both schedules. Starts mpiexec itself.
+clusters=subprocess.run([sys.executable,str(root/'tests'/'mpi_fast_slow_smoke.py')],cwd=root,timeout=900)
+if clusters.returncode:raise SystemExit(f'mpi_fast_slow_smoke.py: unexpected exit {clusters.returncode}')
+print('mpi_fast_slow_smoke.py: passed',flush=True)

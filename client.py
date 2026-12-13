@@ -1,4 +1,6 @@
 import argparse
+import json
+import os
 from functools import wraps
 from run.storage import PhaseStore, RunLock, save_model
 import time
@@ -121,16 +123,20 @@ def draw_peak_samples(cfg, likelihood, inputs, targets, master,
     return new_inputs[ok], new_targets[ok], new_derived[ok]
 
 
-def evaluate_true(likelihood, samples):
+def evaluate_true(likelihood, samples, group=1):
     """True evaluations of master-owned `samples` across MPI ranks.
 
     Returns (inputs, targets, derived) with derived of shape (n, n_derived): every
     true evaluation already computes the backend's derived parameters, so they are
     kept at no extra cost. Workers get empty arrays back, as from
     broadcast_and_evaluate.
+
+    group (acquisition.fast_slow, the same on every rank): consecutive samples in groups of
+    this many are evaluated one after the other on one rank.
     """
     try:
-        inputs, values = broadcast_and_evaluate(samples=samples, evaluator=_evaluator(likelihood))
+        inputs, values = broadcast_and_evaluate(samples=samples, evaluator=_evaluator(likelihood),
+                                                **({} if group == 1 else {"group": group}))
     finally:
         _journal_written(likelihood)
     targets, derived = likelihood.split_evaluations(values)
@@ -150,7 +156,7 @@ def _evaluator(likelihood):
     return likelihood.evaluate_with_derived if journal is None else lambda x: journal.evaluate(likelihood, x)
 
 
-def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, directory, master):
+def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, directory, master, clusters=None):
     """The points of a boost iteration: the master draws them while the workers sleep.
 
     Returns (points, draw, boosting) on every rank; points and draw are None on a worker.
@@ -158,7 +164,7 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
     samples from (sampling.modes.NoModeFound): it is not ready for a boost, and the iteration
     then acquires as an ordinary one does, which is what such a network needs. The master
     writes RUN/boost/fallback_it_N.json. predict, tempered, dataset and directory are the
-    master's; a worker passes None.
+    master's; a worker passes None. clusters: acquisition.fast_slow.boost_k (dataset/boost.py draw_boost).
     """
     points = draw = None
     boosting = True
@@ -172,6 +178,7 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
                 seed=None if cfg.seed is None else cfg.seed + 104729 * (iteration + 1),
                 log=print_master,
                 dataset=dataset,
+                **({} if clusters is None else {"clusters": clusters}),
             )
         except NoModeFound as error:
             points = draw = None
@@ -313,6 +320,20 @@ def check_settings_for(cfg, ndim):
                             f"sampler needs at least twice the dimension ({2 * ndim})")
     if problems:
         raise ValueError("The settings do not fit this problem: " + "; ".join(problems))
+
+
+def fast_slow_index(cfg, likelihood):
+    """acquisition.fast_slow: the indices of the slow parameters (the master's; needs the likelihood)."""
+    from dataset.fast_slow import slow_indices
+
+    slow_names = cfg.acquisition.fast_slow.slow
+    if slow_names == "auto":
+        slow_names = getattr(likelihood, "slow_parameters", lambda: None)()
+        if not slow_names:
+            raise ValueError(
+                "acquisition.fast_slow.slow: auto found no sampled parameter that reaches a theory code "
+                f"in the {cfg.likelihood.wrapper} likelihood; name the slow parameters")
+    return slow_indices(likelihood.param_names, slow_names)
 
 
 def build_initial_design(cfg, likelihood, master):
@@ -602,10 +623,29 @@ def run_client(args):
     # ---- Training data (new run) ----
     if run.is_new:
         prior_samples = build_initial_design(cfg, likelihood, master)
+        # acquisition.fast_slow.design_k: the design in clusters that share their slow coordinates
+        design_group = 1
+        if cfg.acquisition.fast_slow is not None and cfg.acquisition.fast_slow.design_k is not None:
+            design_group = cfg.acquisition.fast_slow.design_k
+            if master:
+                from dataset.fast_slow import cluster_design
+
+                from sampling.prior_sampler import sample_prior
+
+                if cfg.prior.n_samples % design_group:
+                    raise ValueError(f"acquisition.fast_slow.design_k: prior.n_samples ({cfg.prior.n_samples}) "
+                                     f"is not a multiple of {design_group}")
+                # the cosmologies are a design of their own, of the same kind: stratified as the points are
+                prior_samples = cluster_design(
+                    prior_samples, fast_slow_index(cfg, likelihood), design_group,
+                    cosmologies=sample_prior(likelihood=likelihood, n_samples=cfg.prior.n_samples // design_group,
+                                             strategy=cfg.prior.sampling_strategy))
+                print_master(f"acquisition.fast_slow.design_k: the design's {len(prior_samples)} points are "
+                             f"{len(prior_samples) // design_group} cosmologies, {design_group} points at each")
 
         if master:
             phases.begin("initial")
-        inputs, targets, derived = evaluate_true(likelihood, prior_samples)
+        inputs, targets, derived = evaluate_true(likelihood, prior_samples, group=design_group)
 
         if master:
             valid = np.isfinite(targets)
@@ -742,6 +782,27 @@ def run_client(args):
     # Opt-in (acquisition.boost.boosts): a run of no given length ends after that many boosts.
     if use_convergence and cfg.acquisition.boost is not None and cfg.acquisition.boost.boosts is not None:
         final_iteration = min(final_iteration, boost_start + cfg.acquisition.boost.boosts)
+    # Opt-in (acquisition.fast_slow): the tempered batches as clusters that share their slow
+    # coordinates (dataset/fast_slow.py, docs/fast_slow.md).
+    fast_slow = cfg.acquisition.fast_slow
+    slow_index = None
+    if fast_slow is not None and master:
+        slow_index = fast_slow_index(cfg, likelihood)
+        print_master(
+            f"acquisition.fast_slow: tempered batches of {cfg.acquisition.n_append} clusters of {fast_slow.k} points "
+            f"({cfg.acquisition.n_append * fast_slow.k} true evaluations)"
+            + (f", {cfg.acquisition.n_append_step} clusters more after every network (acquisition.n_append_step)"
+               if cfg.acquisition.n_append_step else "") + "; a cluster shares "
+            + ", ".join(likelihood.param_names[i] for i in slow_index)
+            + (f"; schedule {os.environ.get('CLIENT_MPI_SCHEDULE') or 'static'}: a cluster runs on one rank, "
+               "its members one after the other" if get_size() > 1 else ""))
+        if fast_slow.boost_k is not None and cfg.acquisition.boost is not None:
+            boost_n = cfg.acquisition.boost.n
+            print_master(
+                f"acquisition.fast_slow.boost_k: a boost's {boost_n} points are {-(-boost_n // fast_slow.boost_k)} "
+                f"posterior points, each the first of a cluster of {fast_slow.boost_k}")
+    # the same on every rank: a boost's points come in groups of this many (1: not clustered)
+    boost_group = 1 if fast_slow is None or fast_slow.boost_k is None else fast_slow.boost_k
     # training.members acts in the boost phase only (training/members.py, trains_members).
     from training.members import trains_members
 
@@ -1044,7 +1105,6 @@ def run_client(args):
                 ranks = member_ranks(get_size(), cfg.training.members)
                 members_dir = run.trained_models_dir / "members"
                 members_dir.mkdir(parents=True, exist_ok=True)
-                import os
 
                 threads = cfg.training.member_threads or int(os.environ.get("TF_NUM_INTRAOP_THREADS") or 4)
                 # training.member_settings: each member's own settings (docs/members.md, "Members
@@ -1633,15 +1693,21 @@ def run_client(args):
                     dataset if master else None,
                     run.run_dir / "boost" if master else None,
                     master,
+                    clusters=(dict(k=boost_group, slow=slow_index, steps=fast_slow.steps)
+                              if master and boost_group > 1 else None),
                 )
                 if master and boosting:
                     chain = None
                     logposts = None
                     sampler.reset()
                     sampler = None
+            # acquisition.n_append_step: the tempered batch grows by a fixed number of points per network.
+            n_batch = cfg.acquisition.batch(iteration)
             if not boosting:
                 print_master(
-                    f"Selecting {cfg.acquisition.n_append} new samples from surrogate chain"
+                    f"Selecting {n_batch} new samples from surrogate chain"
+                    + (f" (acquisition.n_append {cfg.acquisition.n_append} + {iteration} x n_append_step "
+                       f"{cfg.acquisition.n_append_step})" if cfg.acquisition.n_append_step else "")
                 )
 
             if master and not boosting:
@@ -1651,10 +1717,26 @@ def run_client(args):
                     dataset=dataset,
                     chain=chain,
                     logposts=logposts,
-                    n_append=cfg.acquisition.n_append,
+                    n_append=n_batch,
                     mcmc_temperature=cfg.sampling.temperature,
                     pool_factor=cfg.acquisition.pool_factor,
                 )
+                cluster_report = None
+                if fast_slow is not None and len(new_samples):
+                    # Each selected point becomes the first member of a cluster with its slow
+                    # coordinates; the others come from the network's tempered distribution there.
+                    from dataset.fast_slow import describe as describe_clusters
+                    from dataset.fast_slow import draw_clusters, reference_from_chain
+
+                    cluster_rng = np.random.default_rng(
+                        None if cfg.seed is None else cfg.seed + 32452843 * (iteration + 1))
+                    new_samples, cluster_report = draw_clusters(
+                        lambda points: (surrogate.logpost(tf.constant(points, dtype=tf.float32)).numpy()
+                                        * inverse_sampling_temperature),
+                        new_samples,
+                        reference_from_chain(chain[-max(1, len(chain) // 2):], slow_index, cluster_rng),
+                        prior_lower, prior_upper, fast_slow.k, fast_slow.steps, cluster_rng)
+                    print_master("   " + describe_clusters(cluster_report, fast_slow.cost_ratio))
 
                 # The sampler output is no longer needed after acquisition; release it
                 # before likelihood evaluations. chain/logposts are views into the
@@ -1683,10 +1765,10 @@ def run_client(args):
                         f"{acq_metrics['pool_size_requested']} and a reference sample: the pool "
                         f"was made {acq_metrics['pool_size']}"
                     )
-                if len(new_samples) < cfg.acquisition.n_append:
+                if len(new_samples) < n_batch:
                     print_master(
                         f"Warning: selected only {len(new_samples)}/"
-                        f"{cfg.acquisition.n_append} requested acquisition samples"
+                        f"{n_batch} requested acquisition samples"
                     )
             elif not boosting:
                 new_samples = None
@@ -1694,7 +1776,9 @@ def run_client(args):
             likelihood._client_calls.stage = f"{'boost' if boosting else 'acquisition'}/it{iteration}"
             if master:
                 phases.begin(f"acquisition_it_{iteration}")
-            new_inputs, new_targets, new_derived = evaluate_true(likelihood, new_samples)
+            # acquisition.fast_slow: every rank keeps a cluster's members together (a boost's only with boost_k)
+            new_inputs, new_targets, new_derived = evaluate_true(
+                likelihood, new_samples, group=boost_group if boosting else 1 if fast_slow is None else fast_slow.k)
 
             # The network chose these points and had not seen them: its error there is a
             # test of this iteration's network that the loop gets for nothing.
@@ -1706,6 +1790,20 @@ def run_client(args):
 
                 held_out = finish_boost(run.run_dir / "boost", iteration, likelihood.param_names, boost_draw,
                                         new_inputs, new_targets, log=print_master, ignore=not_evaluated).get("error")
+                if boost_draw.get("clusters") is not None:
+                    from dataset.fast_slow import cost as cluster_cost
+
+                    record = dict(iteration=int(iteration), boost=True, k=boost_group, points=int(len(new_targets)),
+                                  clusters=int(len(new_targets) // boost_group), modes=boost_draw["clusters"]["modes"],
+                                  cost_ratio=fast_slow.cost_ratio,
+                                  cost=None if fast_slow.cost_ratio is None else cluster_cost(
+                                      len(new_targets), boost_group, fast_slow.cost_ratio))
+                    (run.run_dir / "fast_slow").mkdir(exist_ok=True)
+                    (run.run_dir / "fast_slow" / f"boost_it_{iteration}.json").write_text(json.dumps(record, indent=1))
+                    print_master(
+                        f"   boost of {record['clusters']} clusters of {boost_group}: {record['points']} true evaluations"
+                        + ("" if record["cost"] is None else
+                           f", the cost of {record['cost']:.0f} full ones at a cost ratio of {fast_slow.cost_ratio:g}"))
             elif master and len(new_targets):
                 from utils.held_out import describe, held_out_error
 
@@ -1722,10 +1820,29 @@ def run_client(args):
 
                     predicted = expand(predicted, *tail)
                 # convergence.refused_floor: a finite value at or below the refused value is left out like a refused one
-                held_out = held_out_error(predicted, new_targets, ignore=not_evaluated,
-                                          floor=not_evaluated if cfg.convergence.refused_floor else None)
-                print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus truth "
-                             + describe(held_out))
+                floor = not_evaluated if cfg.convergence.refused_floor else None
+                if fast_slow is None or cluster_report is None:
+                    held_out = held_out_error(predicted, new_targets, ignore=not_evaluated, floor=floor)
+                    print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus "
+                                 "truth " + describe(held_out))
+                else:
+                    # The error that the convergence reads is the one at the points the density filter chose,
+                    # the population it has always been taken over; the other members are reported beside it.
+                    first = np.arange(len(new_targets)) % fast_slow.k == 0
+                    held_out = held_out_error(predicted[first], new_targets[first], ignore=not_evaluated, floor=floor)
+                    others = held_out_error(predicted[~first], new_targets[~first], ignore=not_evaluated, floor=floor)
+                    print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus "
+                                 "truth " + describe(held_out) + " (the clusters' first points)")
+                    print_master("      at the clusters' other members: " + describe(others))
+                    from dataset.fast_slow import cost as cluster_cost
+
+                    record = dict(iteration=iteration, slow=[likelihood.param_names[i] for i in slow_index],
+                                  **cluster_report, held_out_first=held_out, held_out_others=others,
+                                  cost_ratio=fast_slow.cost_ratio,
+                                  cost=None if fast_slow.cost_ratio is None else cluster_cost(
+                                      len(new_targets), fast_slow.k, fast_slow.cost_ratio))
+                    (run.run_dir / "fast_slow").mkdir(exist_ok=True)
+                    (run.run_dir / "fast_slow" / f"batch_it_{iteration}.json").write_text(json.dumps(record, indent=1))
 
             if master:
                 n_attempted = len(new_targets)

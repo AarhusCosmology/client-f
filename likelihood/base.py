@@ -98,6 +98,11 @@ class BaseLikelihood(ABC):
         """
         return self.param_names
 
+    def slow_parameters(self):
+        """The parameters whose change costs a full evaluation, by name, or None where the backend cannot
+        tell (acquisition.fast_slow.slow: auto then asks for the names)."""
+        return None
+
     def loglkl_and_derived(self, x):
         """
         Evaluate ``loglkl`` at ``x`` together with the backend's derived parameters. Returns ``(loglkl, derived)`` with ``derived`` a float array of length ``n_derived`` in ``derived_names`` order. Derived values are NaN wherever the backend could not supply them, which includes every point whose ``loglkl`` is not finite. This default reports none; backends that have derived parameters override it.

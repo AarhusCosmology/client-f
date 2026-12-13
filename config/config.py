@@ -401,6 +401,64 @@ class BoostConfig:
 
 
 @dataclass(frozen=True)
+class FastSlowConfig:
+    """acquisition.fast_slow: a tempered batch as clusters of `k` points that share their slow coordinates
+    (dataset/fast_slow.py, docs/fast_slow.md). The density filter chooses `n_append` points as before; each then
+    gets k - 1 further members with its slow coordinates and fast coordinates from the network's tempered
+    distribution there, so the batch holds n_append * k points and costs n_append * (1 + (k - 1) rho) full
+    evaluations when a true evaluation that repeats the cosmology costs rho of a full one. Absent (the default):
+    no clusters, and the loop is exactly as it was. A boost is clustered only with `boost_k`, the design only
+    with `design_k`."""
+
+    k: int  # points per cluster, the filter's point included
+    # The slow parameters by name, or "auto": the sampled parameters that reach a theory code, from Cobaya's own
+    # record of what each component depends on (likelihood wrapper cobaya only).
+    slow: tuple | str = "auto"
+    steps: int = 150  # chain steps on the network between two members of a cluster
+    # For the log and the metrics only: what a member costs in units of a full evaluation. The loop does not
+    # measure it (analysis of a run's call journal does) and nothing is decided by it.
+    cost_ratio: float | None = None
+    # Points per cluster in a boost, or None (the default): the boosts are not clustered. With it, the
+    # acquisition.boost.n points of a boost are n / boost_k posterior points, each with boost_k - 1 further
+    # members from the network's posterior at its slow coordinates: the same number of training points for
+    # n / boost_k * (1 + (boost_k - 1) rho) full evaluations.
+    boost_k: int | None = None
+    # Points per cluster in the initial design, or None (the default): the design is not clustered. With it, the
+    # prior.n_samples points keep their own fast coordinates, and each group of design_k takes its slow ones from
+    # a second design of n_samples / design_k points of the same kind: a Latin hypercube stays one in the fast
+    # coordinates (n_samples strata) and in the slow ones (n_samples / design_k strata, design_k points in each).
+    # prior.n_samples must be a multiple of it.
+    design_k: int | None = None
+
+    @classmethod
+    def from_dict(cls, d):
+        _validate_mapping(cls, d)
+        sizes = {}
+        for key in ("boost_k", "design_k"):
+            value = d.get(key)
+            if value is not None and (isinstance(value, (bool, str)) or int(value) != value or int(value) < 2):
+                raise ValueError(f"acquisition.fast_slow.{key} must be an integer of at least 2 or absent")
+            sizes[key] = None if value is None else int(value)
+        if "k" not in d:
+            raise ValueError("acquisition.fast_slow needs k, the number of points per cluster")
+        if int(d["k"]) < 2:
+            raise ValueError("acquisition.fast_slow.k must be an integer of at least 2")
+        slow = d.get("slow", "auto")
+        if isinstance(slow, str):
+            if slow != "auto":
+                raise ValueError("acquisition.fast_slow.slow must be a list of parameter names or auto")
+        elif (not isinstance(slow, (list, tuple)) or not slow
+              or not all(isinstance(name, str) for name in slow)):
+            raise ValueError("acquisition.fast_slow.slow must be a non-empty list of parameter names or auto")
+        ratio = d.get("cost_ratio")
+        if ratio is not None and not 0 <= float(ratio) <= 1:
+            raise ValueError("acquisition.fast_slow.cost_ratio must be between zero and one or absent")
+        return cls(k=int(d["k"]), slow=slow if isinstance(slow, str) else tuple(slow),
+                   steps=int(d.get("steps", 150)), cost_ratio=None if ratio is None else float(ratio),
+                   **sizes)
+
+
+@dataclass(frozen=True)
 class AcquisitionConfig:
     n_append: int
     n_neighbors: int
@@ -414,25 +472,51 @@ class AcquisitionConfig:
     # n_inject evaluations per iteration rather than once.
     n_inject: int = 0
 
+    # n_append_step: the tempered batch grows by this many points per network: the batch that follows network i
+    # holds n_append + i * n_append_step points (clusters, with acquisition.fast_slow). 0 (the default): every batch
+    # holds n_append. WHY: a warm-started training whose new points are a small share of its set finds its lowest
+    # validation loss in its first epochs and keeps them (12 Dec 2026: 51% of the trainings at 2-5% new points, 11%
+    # at 30-50%, none of those whose set more than doubled); with constant batches the share falls as 1 / (i + 1),
+    # with a step of n_append as 2 / (i + 2). Fewer trainings and audits for the same points as well. Arithmetic,
+    # not geometric. The audit's budget stays a fraction of n_append; the boosts have their own size (boost.n).
+    n_append_step: int = 0
+
     # Optional `acquisition.audit:` mapping (an empty mapping takes every default).
     audit: AuditConfig | None = None
 
     # Optional `acquisition.boost:` mapping (n and start_iteration are required).
     boost: BoostConfig | None = None
 
+    # Optional `acquisition.fast_slow:` mapping (k is required).
+    fast_slow: FastSlowConfig | None = None
+
     @classmethod
     def from_dict(cls, d):
         if d is not None:
             _validate_mapping(cls, d)
+        if d.get("fast_slow") in (None, True) and "fast_slow" in d:
+            raise ValueError("acquisition.fast_slow needs k, the number of points per cluster")
         return cls(
             n_append=int(d["n_append"]),
             n_neighbors=int(d["n_neighbors"]),
             target_temperature=float(d["target_temperature"]),
             n_inject=int(d.get("n_inject", 0)),
+            n_append_step=cls._step(d.get("n_append_step", 0)),
             pool_factor=int(d["pool_factor"]),
             audit=cls._section(AuditConfig, d, "audit"),
             boost=cls._section(BoostConfig, d, "boost"),
+            fast_slow=cls._section(FastSlowConfig, d, "fast_slow"),
         )
+
+    @staticmethod
+    def _step(value):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"acquisition.n_append_step must be a whole number of points, 0 or more, not {value!r}")
+        return value
+
+    def batch(self, iteration):
+        """The size of the tempered batch that follows network `iteration` (n_append_step)."""
+        return self.n_append + self.n_append_step * int(iteration)
 
     @staticmethod
     def _section(section, d, name):

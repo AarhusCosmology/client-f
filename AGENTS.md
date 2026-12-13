@@ -55,6 +55,28 @@ Keep these:
 * A lower msre `c` and a cold start were both measured as alternatives to the longer
   schedule and rejected (table in the doc). Do not swap them in without that measurement.
 
+## Before changing `dataset/fast_slow.py` or the dispatch of true evaluations
+
+`acquisition.fast_slow`, opt-in and the setting of the real cosmological runs: a tempered batch as clusters that share their slow
+coordinates, so that most true evaluations reuse the theory code's last result; read
+[docs/fast_slow.md](docs/fast_slow.md). Keep these:
+
+* Without the key the loop is exactly as it was, under MPI too: `evaluate_true` passes `group` to
+  `broadcast_and_evaluate` only when the setting is on, and `_split` with a group of 1 is `np.array_split`.
+* A member's slow coordinates are copies of its cluster's first point, and a cluster is evaluated on one rank,
+  its members one after the other, under both schedules. Either one broken makes every member a full evaluation
+  with no error anywhere: `tests/mpi_fast_slow_smoke.py` counts the theory code's calculations and is the guard.
+* The members come from the network's tempered distribution at the cluster's slow coordinates. The Gaussian of
+  the chain is only the proposal's reference; the acceptance test carries the network (`tests/test_fast_slow.py`,
+  the wrong reference).
+* The convergence (`tempered_batch_scatter`) reads the error at the clusters' first points, the population it was
+  calibrated on. The other members' error is logged and recorded, not used.
+* `n_append` counts clusters; the true calls are `n_append * k` and the journal counts them all. `cost_ratio` is
+  for the log only.
+* The numbers on what a member is worth are from a network standing in for the truth and from an exact test
+  function, at a fixed design. Do not quote them as true values of a real likelihood, or as a result of the loop.
+  The results of the loop on real likelihoods are the two tables of "On real likelihoods": one run each.
+
 ## Before changing `dataset/peak_samples.py`
 
 The injected points (`prior.n_inject`, `acquisition.n_inject`) and their window

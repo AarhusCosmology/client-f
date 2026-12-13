@@ -33,6 +33,16 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   scale. On the 44-parameter Euclid likelihood in whitened boxes of ±15, ±20 and ±25 sigma the loop handed over at
   networks 5, 6 and 8 instead of 10, 11 and 25, and at ±10 sigma as before, with lower errors at all five boosts
   and the same evidence ([guide](docs/target_tail.md)).
+- **Fast/slow clusters.** `acquisition.fast_slow`, opt-in (10 December 2026): a tempered batch as
+  clusters of k points that share their slow (cosmological) coordinates, the other members' fast coordinates drawn
+  from the network's tempered distribution there, each cluster evaluated on one rank so that k - 1 of its k true
+  evaluations reuse the theory code's result. A repeat of the cosmology was measured at 0.05 and 0.12 of a full
+  evaluation on a 152- and an 82-parameter CMB run. At a fixed design, with a network standing in for the truth, a
+  member was worth an independent point up to k = 8. `boost_k` and `design_k` (11 December 2026) put the boosts
+  and the initial design in clusters as well, each off unless named. On real likelihoods of 16 to 152 parameters
+  the runs with clusters in every phase handed over to their boosts earlier in wall time than the runs without,
+  and since 13 December 2026 we run cosmological likelihoods with them, without injection and with training
+  batch 256 ([guide](docs/fast_slow.md), with the settings).
 - **Speed and memory.** Batched selection, a preallocated chain buffer, `sampling.thin`, MPI workers that
   sleep while rank 0 trains, and the `chunked` schedule (`CLIENT_MPI_SCHEDULE`).
 - **Reproducibility.** A top-level `seed`, for all but the AIES proposals, which run under XLA.

@@ -6,6 +6,8 @@ The [complete field inventory](_generated/reference/configuration.md) is regener
 
 Most new methods are opt-in, so a run that takes only the defaults is not the method of the real runs. `input/recommended_near_gaussian.yaml` and `input/recommended_non_gaussian.yaml` are complete configurations with those settings; [the boost guide](_generated/library/docs/boost.md#two-recommended-settings) says which to take.
 
+For a cosmological likelihood through Cobaya, add fast/slow clusters to either of them: [the guide](_generated/library/docs/fast_slow.md#settings-for-a-cosmological-likelihood) has the settings of the real runs (clusters in the design, the tempered batches and the boosts, no injection, training batch 256).
+
 ## Read absence, null and an empty mapping differently
 
 - An **absent** `acquisition.audit` disables the audit, and so does `audit: false`. `audit: {}` activates default audit settings, as do `audit: true` and, in this parser, `audit: null` (converted to an empty mapping). The same holds for the top-level `derived` section.
@@ -30,6 +32,7 @@ Most new methods are opt-in, so a run that takes only the defaults is not the me
 | `training.lr_schedule` | `none` | No learning-rate annealing; the real runs use `plateau` |
 | `training.msre_ess_floor` | `0.1` | Dynamic floor for the loss-weight ESS fraction |
 | `prior.n_inject`, `acquisition.n_inject` | `0` | No extra quadratic-fit injection |
+| `acquisition.fast_slow` | Absent | No clusters: every true evaluation has a cosmology of its own. `{k: 4, slow: auto, boost_k: 4, design_k: 4}` makes each point of a tempered batch, a boost and the design a cluster of points which share their slow (cosmological) coordinates, evaluated one after the other on one rank so that the theory code's result is reused; `acquisition.n_append` then counts clusters. Our setting for cosmological likelihoods ([guide](_generated/library/docs/fast_slow.md)) |
 | `acquisition.audit` | Absent | No audit |
 | `acquisition.boost` | Absent | No boost |
 | `convergence.consecutive` | `2` | Number of preceding batch scatters for the true-evaluation criterion |

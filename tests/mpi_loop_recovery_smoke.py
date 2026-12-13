@@ -24,12 +24,12 @@ KILLED = """import os, sys
 sys.path.insert(0, {root!r})
 import client
 original = client.evaluate_true
-def killing(likelihood, samples):
+def killing(likelihood, samples, **more):
     from utils.mpi_utils import is_master
     if likelihood._client_calls.stage.startswith('acquisition/') and is_master():
         sys.stdout.flush()
         os._exit(3)
-    return original(likelihood, samples)
+    return original(likelihood, samples, **more)
 client.evaluate_true = killing
 client.main()
 """

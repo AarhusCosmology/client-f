@@ -234,11 +234,11 @@ def single_precision_in_box(samples):
     return np.clip(np.asarray(samples, dtype=np.float32), lo, hi).astype(float)
 
 
-def evaluate(samples, evaluator):
+def evaluate(samples, evaluator, **dispatch):
     if rank == 0:
         samples = single_precision_in_box(samples)
     started = time.time()
-    result = original_evaluate(samples, evaluator)
+    result = original_evaluate(samples, evaluator, **dispatch)        # dispatch: group (acquisition.fast_slow)
     if rank == 0:
         result = refused_value_from_design(result)
         result = refused_value_switch(result)

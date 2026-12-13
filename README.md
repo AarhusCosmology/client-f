@@ -518,12 +518,20 @@ prior:
 acquisition:
   n_append: 1000           # Number of new points added per iteration (B_t)
   pool_factor: 20          # Candidate pool size multiplier (pool = pool_factor * n_append)
+  # n_append_step: 0       # opt-in: the batch after network i holds n_append + i * n_append_step points
+                           # (arithmetic growth; keeps the share of new points in a training from
+                           # falling as fast as with constant batches)
   n_neighbors: 20          # Neighbours for density estimation
   target_temperature: 7.0  # Training temperature T_T
   # n_inject: 0            # Opt-in, e.g. 100: points drawn every iteration from a quadratic fit of the
                            # training set (prior.n_inject: once, after the design). Both injections
                            # fit only the points within 16 x T n / 2 log-units of the best
                            # (docs/injection_window.md)
+  # fast_slow: {k: 8, slow: auto}         # Opt-in, our setting for cosmology: every point of a tempered batch becomes a
+                           # cluster of k points that share its slow (cosmological) parameters, so that
+                           # k - 1 of k true evaluations reuse the theory code; n_append then counts
+                           # clusters; boost_k and design_k do the same to the boosts and the
+                           # design (docs/fast_slow.md)
   # boost: {n: 1000, start_iteration: 15}   # Opt-in: from that iteration on, the new points are n
                            # posterior samples of the network (T = 1), the same number from every
                            # mode, in place of the tempered batch (docs/boost.md). Further keys and
