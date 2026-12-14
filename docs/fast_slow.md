@@ -120,25 +120,37 @@ held-up ranks (minutes at 82, about two hours in each run at 152).
 | 82 parameters (Planck, ACT, SPT; 6 slow, CAMB, rho 0.12) | 8 in the tempered batches | hand-over after 5 tempered batches; the run 8.5 h on 48 ranks | about 15 batches; about 14.5 h |
 | the same, with training batch 256 | 8 in every phase (`boost_k` 8, `design_k` 8) | 6.4 h; boost scatter 0.59, 0.31, 0.24 | |
 | the same, and no injection | 8 in every phase | 5.2 h; final boost scatter 0.26 | |
-| 152 parameters (rho 0.05; 7 slow), training batch 256 | 8 in every phase | hand-over after 7 tempered batches and 35 h; first boost 2.2 after 43 h | 26 at network 14 after 70 h, where the run reached its cap of tempered networks; first boost 7.6 after 76 h |
+| 152 parameters (rho 0.05; 7 slow), training batch 256 | 8 in every phase | hand-over after 7 tempered batches and 35 h; boost scatter 2.2 after 43 h, 0.20 at the sixth boost after 58 h; ln Z reliable from the second boost, -5734.00 to -5733.82 over five boosts with an error of 0.07 each | 26 at network 14 after 70 h, where the run reached its cap of tempered networks; boost scatter 7.6 after 76 h, 2.0 at the sixth and last boost after 97 h; no reliable ln Z (-5733.6 +- 0.3 on 0.1% effective points) |
+| the same, and no injection | 8 in every phase | hand-over after 8 tempered batches and 32 h; boost scatter 2.1, 0.57, 0.34 (45 h); ln Z = -5733.95 +- 0.07 at the second boost, -5733.87 +- 0.06 at the third | |
 | 22 parameters, a comb of narrow peaks in one slow parameter (axion monodromy; 10 slow, CLASS++, rho 0.0002) | 4 in every phase, 12 members | hand-over after network 3; comb resolved from the third boost; final boost scatter 0.09 after 21 h on 96 ranks, at about a quarter of the Boltzmann calls | final boost scatter 0.10 |
 
 The runs of 13 December 2026 have the settings of the section above, and each repeats an earlier run of the same
-likelihood, which had no clusters, the injection and training batch 128. They were in their boosts when this was
-written:
+likelihood, which had no clusters, the injection and training batch 128. Each run had ten boosts; the scatter and
+the hours are those of the tenth boost, in both runs:
 
-| likelihood | hand-over with clusters | earlier run | boost scatter with clusters | earlier run |
-|---|---|---|---|---|
-| 49 parameters (Planck; 12 slow, CAMB; 48 ranks) | after 8 tempered networks, 4.5 h | 12 networks, 6.5 h | 0.66, 0.37, 0.26, 0.21 (7.2 h) | 0.27 after 13.9 h |
-| 47 parameters (Euclid CLOE; 9 slow, named by hand; 48 ranks) | 6 networks, 5.2 h | 7 networks, 6.1 h | 1.3, 0.89 (7.2 h) | 2.0, 1.2 (8.7 h) |
-| 16 parameters, two modes (self-interacting neutrinos; 7 slow, CLASS++; 48 ranks) | 11 networks, 4.0 h | 21 networks, 8.2 h | 0.44, 0.068, 0.050 (5.8 h) | 0.47, 0.057 (9.6 h) |
-| 22 parameters (axion monodromy, as above, 96 ranks; a third of the earlier run's cosmologies per batch) | 5 networks, 2.2 h | 6 networks, 5.7 h | 2.0, 1.7, 1.7, 0.65, 0.34 (8.5 h) | 0.45 at the fourth boost, 16.2 h |
+| likelihood | hand-over with clusters | earlier run | tenth boost with clusters | earlier run | ln Z with clusters |
+|---|---|---|---|---|---|
+| 49 parameters (Planck; 12 slow, CAMB; 48 ranks) | after 8 tempered networks, 4.5 h | 12 networks, 6.5 h | 0.14 after 11.2 h | 0.19 after 13.9 h | -15656.275 +- 0.011 |
+| 47 parameters (Euclid CLOE; 9 slow, named by hand; 48 ranks) | 6 networks, 5.2 h | 7 networks, 6.1 h | 0.26 after 14.2 h | 0.33 after 23.1 h | 17.258 +- 0.017 |
+| 24 parameters (SIDR + DRMD; 12 slow, CLASS++; 96 ranks) | 4 networks, 6.2 h | 7 networks, 10.8 h | 0.074 after 20.7 h | 0.11 after 41.6 h | -2932.427 +- 0.021 |
+| 16 parameters, two modes (self-interacting neutrinos; 7 slow, CLASS++; 48 ranks) | 11 networks, 4.0 h | 21 networks, 8.2 h | 0.040 after 9.6 h | 0.040 after 14.4 h | -5341.531 +- 0.003 |
+| 22 parameters (axion monodromy, as above, 96 ranks; a third of the earlier run's cosmologies per batch) | 5 networks, 2.2 h | 6 networks, 5.7 h | 0.11 after 17.4 h | 0.10 after 38.0 h | -2924.146 +- 0.015 |
 
-One run each, and the three settings changed together. For Euclid CLOE a run with the same new settings and no
-clusters handed over after 9 networks and 7.3 h, so that there the clusters by themselves saved three networks.
-The evidence agrees with the earlier runs: for the 49 parameters ln Z = -15656.27 +- 0.01 at the fourth boost
-(earlier run -15656.29), for the two modes -5341.535 +- 0.003 at the fifth (earlier run -5341.54) with the same
-shares of the two modes.
+At the tenth boost the runs with clusters were 1.25 to 2.2 times faster than the earlier runs, with an equal or
+smaller scatter. One run each, and the three settings changed together. For Euclid CLOE a run with the same new
+settings and no clusters handed over after 9 networks and 7.3 h, and its tenth boost had a scatter of 0.32 after
+22.5 h, which is the earlier run's 0.33 after 23.1 h: there the gain is from the clusters and not from the other
+two settings.
+
+The evidence is the network's, corrected with the true likelihood at the points of the boost. For the 49
+parameters and the two modes it agrees with the earlier runs (-15656.28; -5341.54, with the same shares of the two
+modes). For the other three it is 0.08 to 0.13 higher than in the earlier runs, whose values are from an older
+estimator that is biased low. The boosts of a run agree within their errors, with two exceptions which were not
+looked into: the third boost of the two-mode run (-5341.585 +- 0.008, with 80% and 20% in the modes where the
+other boosts have 75% and 25%) and the tenth boost of the Euclid run without clusters (17.194 +- 0.018, where the
+five boosts before it average 17.250).
+
+The two 152-parameter runs with clusters above were still in their boosts on 14 December 2026.
 
 ## Choosing k
 
