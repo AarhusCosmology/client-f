@@ -599,6 +599,17 @@ acquisition chain runs; read [docs/audit_optima.md](docs/audit_optima.md). Keep 
 * Collective under MPI. The master announces every batch with `bcast_idle(True)` and the
   end with `bcast_idle(False)`; the workers loop on it. `k` is a setting, never the rank
   count, so results do not depend on the number of ranks.
+* `search_ranks` (opt-in, 16 December 2026; "The search on several ranks" in the doc) divides
+  the climbs of a search among the ranks (`training/audit_search.py`, `RankSearch` as the
+  `ascend` of `find_maxima`). Keep these: without the key no rank but rank 0 runs
+  TensorFlow for the audit and the searches are those of before, number for number; with
+  it the maxima agree to rounding only, so it is not a default; the workers are woken by
+  `bcast_idle({"audit_search": True})` inside the audit's collective and take their task
+  by `send`/`recv` (tags 7321, 7322), never by a broadcast of the starts; a failed share is
+  climbed on rank 0; a non-member rank climbs with one thread (`set_up_tensorflow` before
+  its first use of TensorFlow), and the memory of TensorFlow on all ranks is the cost.
+  `tests/mpi_audit_search_smoke.py` runs it in the loop on two ranks. Timed on the laptop
+  only; no real run has used it.
 * The budget is `fraction` × `n_append` per iteration in `rounds` rounds. Few rounds of
   many evaluations is deliberate: a round costs a search and a fine-tune on the master, its
   evaluations are parallel. Do not replace it with many small rounds without the
@@ -633,7 +644,10 @@ acquisition chain runs; read [docs/audit_optima.md](docs/audit_optima.md). Keep 
   `find_maxima`, which loses narrow ones; the chain rounds have an allowance of their own;
   the best round is chosen among rounds of the same kind of search (compared with the
   climbs' rounds the deeper look lost and the fine-tunes were undone); the sampling step
-  reuses the chain only when `weights_digest` says the network is the one it sampled;
+  reuses the chain only when `weights_digest` says the network is the one it sampled, and
+  only then does the boost take that look's cooled walkers and summits (`audit_chain["cooled"]`
+  → `posterior_modes(cooled=...)`), which requires that the look calls `cooled_peaks` with the
+  boost's own arguments and seed;
   after a settling fine-tune the final check (`final_search`, `stage: settled`) looks with
   the chain as well as the climbs, at no true call, so that `clear` describes the weights
   the boost samples.

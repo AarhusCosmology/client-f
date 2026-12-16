@@ -125,6 +125,12 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   evaluates cooled walkers and fine-tunes when the network is too high there. With `audit.chain`, the final check after a
   settling fine-tune looks with the chain as well as the climbs (6 December 2026): on a 40-parameter network the climbs
   alone reported clear with +5.9 and the boost's chain then found a summit 19.7 above the best true value.
+  When the sampling step takes the chain of the audit's last look, the boost takes that look's cooled walkers and
+  summits as well and does not cool them a second time (16 December 2026).
+- **The audit's searches on several ranks.** `audit.search_ranks`, opt-in (16 December 2026): the climbs of a search are
+  divided among the MPI ranks, which otherwise wait while rank 0 searches. The maxima are the same up to rounding. Each
+  rank which climbs runs TensorFlow (about 1 GB). On four laptop ranks a search of 12 672 starts took 90 to 103 s
+  compared with 129 s; not yet measured on a cluster node ([guide](docs/audit_optima.md), "The search on several ranks").
 
 ## The analysis of a finished network
 

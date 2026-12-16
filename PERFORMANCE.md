@@ -209,6 +209,16 @@ second peak of the iteration.
   time since. The counts per stage are kept beside each journal; before, all journals (685 MB after eight
   batches of a 152-parameter run) were read and parsed again after every acquisition.
 
+* **The audit's searches on several ranks** (16 December 2026, opt-in: `acquisition.audit.search_ranks`). The
+  audit's searches climb on rank 0 while the other ranks wait; in real runs the audit is about 6% of the wall time.
+  With the key the starts of a search are divided among the ranks. On four
+  laptop ranks a search of 12 672 starts (49 parameters, 5 × 512 network) took 90 and 103 s compared with 129 s on
+  rank 0 alone, with the same 50 maxima. Each rank which climbs runs TensorFlow, about 1 GB. Not measured on a
+  cluster node ([guide](docs/audit_optima.md), "The search on several ranks").
+* **The boost does not cool the audit's walkers again** (16 December 2026). With `acquisition.audit.chain`, when
+  the sampling step takes the chain of the audit's last look, the boost takes that look's cooled walkers and their
+  summits: one cooling and one set of climbs less per boost.
+
 ## 6. Main-loop lifetime management
 
 * **Explicit release** of `chain`, `logposts`, `surrogate`, `model` and the sampler at the

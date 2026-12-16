@@ -84,7 +84,7 @@ def split_by_shares(n, shares):
 
 
 def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, log=print, dataset=None,
-               clusters=None):
+               clusters=None, cooled=None):
     """Draw up to config.n points; optionally apply posterior density filtering.
 
     The default samples equally from each mode. Filtered counts can differ and
@@ -93,6 +93,9 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
     clusters (acquisition.fast_slow.boost_k; dict with k, slow, steps): the n points are n / k
     drawn as before, each then the first of a cluster of k that share its slow coordinates
     (dataset/fast_slow.py; the others from exp(predict) at those coordinates, T = 1).
+
+    cooled: the audit's cooled walkers and their summits for this network, tempered chain and
+    seed, when its chain search has just made them (posterior_modes' `cooled`); None otherwise.
     """
     rng = np.random.default_rng(seed)
     n = config.n if clusters is None else -(-config.n // clusters["k"])
@@ -109,7 +112,8 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
            {"chain_sampler": config.sampler, "hmc_iterations": config.hmc_iterations,
             "hmc_warmup": config.hmc_warmup, "hmc_max_blocks": config.hmc_max_blocks,
             "hmc_fallback_leapfrog": getattr(config, "hmc_fallback_leapfrog", 64.0)}),
-        whiten_climb=getattr(config, "climb", "whitened") == "whitened")
+        whiten_climb=getattr(config, "climb", "whitened") == "whitened",
+        **({} if cooled is None else {"cooled": cooled}))
     points, predicted, label = [], [], []
     selection = None
     floor = getattr(config, "balance_floor", None)

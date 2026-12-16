@@ -69,10 +69,41 @@ def default_starts(ndim):
     return STARTS_PER_PARAMETER * int(ndim)
 
 
+def climb_starts(model, start, lower, upper, steps=400, learning_rate=0.02, project=None):
+    """The ascent of find_maxima: where each of `start` (box-normalised points) ends after
+    `steps` steps of Adam, projected onto the box (and through `project`). Box-normalised,
+    float32. Every start climbs on its own: the objective is the sum of the network over the
+    starts, so a start's gradient and its Adam moments do not depend on the others, and the
+    starts can be climbed in any number of parts (training/audit_search.py)."""
+    lower, upper = np.asarray(lower, float), np.asarray(upper, float)
+    u = tf.Variable(np.clip(start, 0.0, 1.0), dtype=tf.float32)
+    if project is not None:
+        u.assign(tf.clip_by_value(project(u), 0.0, 1.0))
+    lo_t, width_t = tf.constant(lower, tf.float32), tf.constant(upper - lower, tf.float32)
+    optimizer = tf.keras.optimizers.Adam(learning_rate)
+
+    @tf.function
+    def ascend():
+        with tf.GradientTape() as tape:
+            loss = -tf.reduce_sum(model(lo_t + u * width_t, training=False))
+        optimizer.apply_gradients([(tape.gradient(loss, u), u)])
+        u.assign(tf.clip_by_value(u, 0.0, 1.0))
+        if project is not None:
+            u.assign(tf.clip_by_value(project(u), 0.0, 1.0))
+
+    for _ in range(steps):
+        ascend()
+    return u.numpy()
+
+
 def find_maxima(model, lower, upper, inputs, targets, starts=0, steps=400,
                 learning_rate=0.02, n_top=128, merge=0.05, keep=50, seed=None, counts=None,
-                project=None):
+                project=None, ascend=None):
     """The network's highest maxima over the box, by projected gradient ascent.
+
+    ascend : optional, in place of climb_starts and with its arguments: the ascent done
+        elsewhere, as by the MPI ranks together (acquisition.audit.search_ranks,
+        training/audit_search.py). The starts, the merging and what is returned are the same.
 
     project : optional TensorFlow function on box-normalised points, applied to the starts
         and after every step. The ascent then stays on what it projects onto (a Region's
@@ -114,24 +145,9 @@ def find_maxima(model, lower, upper, inputs, targets, starts=0, steps=400,
     if n_top:
         top = inputs[np.argsort(targets)[-min(n_top, len(targets)):]]
         blocks.append((top - lower) / width)
-    u = tf.Variable(np.clip(np.concatenate(blocks), 0.0, 1.0), dtype=tf.float32)
-    if project is not None:
-        u.assign(tf.clip_by_value(project(u), 0.0, 1.0))
-    lo_t, width_t = tf.constant(lower, tf.float32), tf.constant(width, tf.float32)
-    optimizer = tf.keras.optimizers.Adam(learning_rate)
-
-    @tf.function
-    def ascend():
-        with tf.GradientTape() as tape:
-            loss = -tf.reduce_sum(model(lo_t + u * width_t, training=False))
-        optimizer.apply_gradients([(tape.gradient(loss, u), u)])
-        u.assign(tf.clip_by_value(u, 0.0, 1.0))
-        if project is not None:
-            u.assign(tf.clip_by_value(project(u), 0.0, 1.0))
-
-    for _ in range(steps):
-        ascend()
-    end = u.numpy().astype(float)
+    end = np.asarray((ascend or climb_starts)(
+        model, np.concatenate(blocks), lower, upper, steps=steps, learning_rate=learning_rate,
+        project=project), dtype=np.float32).astype(float)
     points = inside_float32(lower + end * width, lower, upper)
     end = (points - lower) / width
     values = _predict(model, points)
@@ -237,8 +253,11 @@ def fine_tune(model, inputs, targets, loss, validation, epochs, learning_rate, b
 
 def audit_optima(model, inputs, targets, validation_split, lower, upper, evaluate,
                  build_loss, config, batch_size, n_append, seed=None, log=print, penalties=(),
-                 project=None, peaks=None, cloud=False):
+                 project=None, peaks=None, cloud=False, ascend=None):
     """Run the audit on `model`, in place. Returns (inputs, targets, derived, report).
+
+    ascend : optional, passed to every search (find_maxima): the climbs of a search divided
+        among the MPI ranks (acquisition.audit.search_ranks).
 
     project : optional, passed to every search (find_maxima): with a Region's project_unit
         the searches stay inside the region of the boosts, so only maxima that a T = 1
@@ -366,7 +385,7 @@ def audit_optima(model, inputs, targets, validation_split, lower, upper, evaluat
             maxima = find_maxima(
                 model, lower, upper, all_x, all_y, starts=n_starts, steps=config.steps,
                 keep=max(50, k), seed=None if seed is None else seed + r, counts=counts,
-                project=project,
+                project=project, ascend=ascend,
             )
             flagged = above(maxima)
             if flagged:
@@ -504,7 +523,7 @@ def audit_optima(model, inputs, targets, validation_split, lower, upper, evaluat
             starts=n_starts, steps=config.steps,
             keep=max(50, k) if peaks is None else 2 * n_starts + len(all_x),
             seed=None if seed is None else seed + config.rounds + 1,
-            counts=counts, project=project,
+            counts=counts, project=project, ascend=ascend,
         )
         final_search = dict(
             highest_excess=maxima[0]["excess"],
@@ -554,7 +573,7 @@ def audit_optima(model, inputs, targets, validation_split, lower, upper, evaluat
             maxima = find_maxima(
                 model, lower, upper, all_x, all_y, starts=n_starts, steps=config.steps,
                 keep=2 * n_starts + len(all_x), seed=None if seed is None else seed + config.rounds + 2,
-                counts=counts, project=project)
+                counts=counts, project=project, ascend=ascend)
             if seen.get("digest") != weights_digest(model):
                 look()
             merged = {}

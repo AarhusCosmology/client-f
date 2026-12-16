@@ -86,6 +86,12 @@ with tempfile.TemporaryDirectory() as temporary:
     for iteration in (1, 2):
         _, report = searches(pilot, iteration)
         rounds = report["posterior"]["rounds"]
-        assert [r["fine_tuned"] for r in rounds] == [True, True] and report["true_calls"] == 12, (iteration, report)
+        tuned = [r["fine_tuned"] for r in rounds]
+        # Network 1 is above the truth on average at its walkers in both rounds. Network 2 follows a
+        # boost, whose points depend on the sampler's random numbers: it is fine-tuned in a round
+        # exactly when it is too high there, however little, and a round without one is the last.
+        assert tuned == [r["mean_excess"] > 1.0e-6 for r in rounds], (iteration, report)
+        assert len(rounds) == (2 if tuned[0] else 1) and report["true_calls"] == 6 * len(rounds), (iteration, report)
+        assert iteration == 2 or tuned == [True, True], (iteration, report)
     assert (pilot / "boost" / "boost_it_1.json").exists() and (pilot / "trained_models" / "model_it_2.keras").exists()
 print("PASS the audit's chain search and posterior pilot in the loop, two ranks", flush=True)

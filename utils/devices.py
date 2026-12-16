@@ -7,6 +7,8 @@ them would take GPU 0 of two), with memory growth on: TensorFlow
 otherwise reserves nearly all of a GPU's memory in the first process that uses it, and the members
 started after it on the same GPU fail. Every other rank hides the GPUs from itself before the
 likelihood is built, so that a likelihood code importing TensorFlow or JAX takes none.
+With acquisition.audit.search_ranks the other ranks run TensorFlow too, for their share of the audit's
+searches (training/audit_search.py): on the CPU with one thread, since they have hidden the GPUs.
 training.member_device decides for the members: auto (a GPU when the member's process sees one,
 else the CPU), cpu or gpu (stop when there is none). Rank 0 uses a GPU whenever it sees one.
 

@@ -505,7 +505,8 @@ training:
   member_device: auto     # a GPU when the member's process sees one, else the CPU; cpu; gpu (stop without one)
 ```
 
-Only rank 0 and the ranks that train members run TensorFlow (`utils/devices.py`). Each of them takes
+Only rank 0 and the ranks that train members run TensorFlow (`utils/devices.py`); with
+`acquisition.audit.search_ranks` the other ranks do too, on the CPU, for the audit's searches. Each of the former takes
 one GPU of its node, the TensorFlow processes of a node in turn over its GPUs, with memory growth on.
 The turn is a process's place among the node's TensorFlow processes, not among all its ranks: the
 member ranks are spread at an even stride (8, 16, ..., 88 of 96), and by the rank on the node every

@@ -144,11 +144,27 @@ class AuditConfig:
     posterior: int = 0
     posterior_tolerance: float = 2.0  # log-units, the network's mean excess over the truth there
     posterior_rounds: int = 2
+    # Opt-in, under MPI: the climbs of a search are shared among the ranks, which otherwise wait
+    # while rank 0 searches (training/audit_search.py). `all` (or true): every rank; a number:
+    # at most that many ranks, rank 0 included; 0 (the default): rank 0 alone, as before. Stored
+    # as a number, -1 for all. The maxima found are the same up to rounding, so a run with the
+    # key is not digit for digit the run without it. Every rank that takes part runs TensorFlow
+    # (with one thread, about 1 GB of memory each as measured on a laptop), where otherwise only
+    # rank 0 and the members' ranks do (docs/audit_optima.md, "The search on several ranks").
+    search_ranks: int = 0
 
     @classmethod
     def from_dict(cls, d):
         if d is None:
             return None
+        if isinstance(d, dict) and "search_ranks" in d:
+            asked = d["search_ranks"]
+            if asked is True or asked == "all":
+                d = dict(d, search_ranks=-1)
+            elif asked is False:
+                d = dict(d, search_ranks=0)
+            elif isinstance(asked, bool) or not isinstance(asked, int) or asked < -1:   # -1: all, as stored
+                raise ValueError("acquisition.audit.search_ranks: all (or true), a number of ranks, or 0 (false)")
         _validate_mapping(cls, d)
         defaults = cls()
         if "failure_probes" in d and (isinstance(d["failure_probes"], bool)

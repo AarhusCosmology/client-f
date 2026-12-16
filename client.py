@@ -156,7 +156,8 @@ def _evaluator(likelihood):
     return likelihood.evaluate_with_derived if journal is None else lambda x: journal.evaluate(likelihood, x)
 
 
-def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, directory, master, clusters=None):
+def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, directory, master, clusters=None,
+                      cooled=None):
     """The points of a boost iteration: the master draws them while the workers sleep.
 
     Returns (points, draw, boosting) on every rank; points and draw are None on a worker.
@@ -165,6 +166,7 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
     then acquires as an ordinary one does, which is what such a network needs. The master
     writes RUN/boost/fallback_it_N.json. predict, tempered, dataset and directory are the
     master's; a worker passes None. clusters: acquisition.fast_slow.boost_k (dataset/boost.py draw_boost).
+    cooled: the cooled walkers of the audit's chain search when the chain is this network's (draw_boost).
     """
     points = draw = None
     boosting = True
@@ -179,6 +181,7 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
                 log=print_master,
                 dataset=dataset,
                 **({} if clusters is None else {"clusters": clusters}),
+                **({} if cooled is None else {"cooled": cooled}),
             )
         except NoModeFound as error:
             points = draw = None
@@ -253,6 +256,13 @@ def audit_network(cfg, likelihood, master, run_audit=False, evaluation_journal=N
             command = bcast_idle(None)
             if isinstance(command, dict) and "audit_error" in command:
                 raise RuntimeError(command["audit_error"])
+            if isinstance(command, dict) and "audit_search" in command:
+                # acquisition.audit.search_ranks: this rank's share of a search's climbs, if it has one
+                from training.audit_search import serve as serve_search
+                from utils.mpi_utils import _get_communicator
+
+                serve_search(_get_communicator())
+                continue
             if not command:
                 return None
             batch(None)
@@ -1355,6 +1365,7 @@ def run_client(args):
         # The acquisition chain of this iteration's network, as a function: the sampling step
         # runs it, and before that the audit's chain search does (acquisition.audit.chain).
         audit_chain = {}
+        audit_cooled = None  # the audit's cooled walkers, when its chain is the sampling step's
 
         def run_chain(target):
             def tempered_logpost_fn(positions):
@@ -1416,14 +1427,40 @@ def run_client(args):
                     chain_sampler, seconds = run_chain(target)
                     audit_chain.update(sampler=chain_sampler, seconds=seconds, weights=weights_digest(audited))
                     walkers = chain_sampler.chain()
-                    return cooled_peaks(
+                    # With the boost's own arguments and seed (draw_boost_points): when the chain is
+                    # the sampling step's, these cooled walkers are the boost's too.
+                    audit_chain["cooled"] = cooled_peaks(
                         target.loglkl, prior_lower, prior_upper, walkers[-max(1, len(walkers) // 10):],
                         cfg.sampling.temperature, walkers=cfg.acquisition.boost.walkers,
                         cool_steps=cfg.acquisition.boost.cool_steps,
                         seed=None if cfg.seed is None else cfg.seed + 104729 * (iteration + 1),
                         whiten_climb=cfg.acquisition.boost.climb == "whitened")
+                    return audit_chain["cooled"]
 
                 chain_search = dict(peaks=chain_summits, cloud=True)
+            # Opt-in (acquisition.audit.search_ranks): the climbs of the audit's searches shared
+            # among the ranks, which wait in the audit's collective (training/audit_search.py).
+            rank_search = None
+            if master and run_audit and cfg.acquisition.audit.search_ranks and get_size() > 1:
+                from training.audit_search import RankSearch
+                from training.members import member_ranks
+                from utils.mpi_utils import _get_communicator
+
+                # A rank that trains members keeps the TensorFlow set-up of its trainings (its
+                # device and threads cannot change once TensorFlow runs); every other rank
+                # climbs on the CPU at one thread.
+                member_set_up = dict(
+                    device=cfg.training.member_device,
+                    threads=cfg.training.member_threads or int(os.environ.get("TF_NUM_INTRAOP_THREADS") or 4))
+                of_members = (set(member_ranks(get_size(), cfg.training.members))
+                              if cfg.training.members > 1 and cfg.acquisition.boost is not None else set())
+                rank_search = RankSearch(
+                    _get_communicator(), run.run_dir / "audit" / f"search_model_it_{iteration}.keras",
+                    announce=lambda: bcast_idle({"audit_search": True}),
+                    limit=cfg.acquisition.audit.search_ranks,
+                    region_path=None if region is None else region_path,
+                    worker=lambda rank: member_set_up if rank in of_members else dict(device="cpu", threads=1),
+                    log=print_master)
             # The audited network's weights before the audit: with member_combine_sampled: kept an
             # audit that only adds points leaves the members' average as network N (below).
             audit_digest = None
@@ -1431,24 +1468,31 @@ def run_client(args):
                 from training.audit import weights_digest
 
                 audit_digest = weights_digest(model)
-            audited = audit_network(
-                cfg, likelihood, master, run_audit=run_audit,
-                evaluation_journal=run.run_dir / "audit" / f"audit_evaluations_it_{iteration}.jsonl",
-                **(dict(
-                    model=model, inputs=inputs, targets=targets,
-                    penalty_source=(run.run_dir / "audit", iteration, likelihood.param_names),
-                    validation_split=cfg.training.validation_split,
-                    lower=prior_lower, upper=prior_upper,
-                    build_loss=loss_for,
-                    batch_size=cfg.training.batch_size,
-                    n_append=cfg.acquisition.n_append,
-                    seed=None if cfg.seed is None else cfg.seed + 7919 * (iteration + 1),
-                    **({} if region is None else {"project": region.project_unit}),
-                    **chain_search,
-                ) if run_audit else {}),
-            )
+            try:
+                audited = audit_network(
+                    cfg, likelihood, master, run_audit=run_audit,
+                    evaluation_journal=run.run_dir / "audit" / f"audit_evaluations_it_{iteration}.jsonl",
+                    **(dict(
+                        model=model, inputs=inputs, targets=targets,
+                        penalty_source=(run.run_dir / "audit", iteration, likelihood.param_names),
+                        validation_split=cfg.training.validation_split,
+                        lower=prior_lower, upper=prior_upper,
+                        build_loss=loss_for,
+                        batch_size=cfg.training.batch_size,
+                        n_append=cfg.acquisition.n_append,
+                        seed=None if cfg.seed is None else cfg.seed + 7919 * (iteration + 1),
+                        **({} if region is None else {"project": region.project_unit}),
+                        **chain_search,
+                        **({} if rank_search is None else {"ascend": rank_search}),
+                    ) if run_audit else {}),
+                )
+            finally:
+                if rank_search is not None:
+                    rank_search.close()
             if audited is not None:
                 audit_inputs, audit_targets, audit_derived, audit_report = audited
+                if rank_search is not None:
+                    audit_report["search_ranks"] = rank_search.most()
                 audit_dir = run.run_dir / "audit"
                 audit_dir.mkdir(exist_ok=True)
                 if len(audit_targets):
@@ -1550,6 +1594,7 @@ def run_client(args):
                     # acquisition.audit.chain: the audit's last look ran the chain of this very
                     # network (nothing was flagged, or what was changed nothing after it)
                     sampler, sampling_elapsed_time = audit_chain["sampler"], audit_chain["seconds"]
+                    audit_cooled = audit_chain.get("cooled")
                     print_master("Sampling: the chain of the audit's last look is this network's; it is not run again")
                 else:
                     audit_chain["sampler"].reset()
@@ -1695,6 +1740,7 @@ def run_client(args):
                     master,
                     clusters=(dict(k=boost_group, slow=slow_index, steps=fast_slow.steps)
                               if master and boost_group > 1 else None),
+                    cooled=audit_cooled if master else None,
                 )
                 if master and boosting:
                     chain = None

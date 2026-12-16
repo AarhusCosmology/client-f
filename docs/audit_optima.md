@@ -85,8 +85,10 @@ once the networks are clear, so the training density stays what the acquisition 
 | `posterior` | 0 | with `chain`: in a boost iteration, this many of the chain's cooled T = 1 walkers evaluated after the search for maxima; see "The posterior pilot". 0: off |
 | `posterior_tolerance` | 2.0 | log-units: the network's mean excess over the truth at those walkers above which it is fine-tuned on them |
 | `posterior_rounds` | 2 | at most this many pilot rounds |
+| `search_ranks` | 0 | the climbs of a search divided among this many MPI ranks, rank 0 included; `all`: all ranks of the run; 0: rank 0 alone. See "The search on several ranks" |
 
-Results do not depend on the number of MPI ranks: `k` is a setting, not the rank count.
+Results do not depend on the number of MPI ranks: `k` is a setting, not the rank count. With
+`search_ranks` the maxima are the same up to rounding, and no longer number for number.
 
 **Why the fine-tunes are not compiled with XLA.** Every XLA compilation leaves memory
 mappings that the process never gives back; neither `tf.keras.backend.clear_session()` nor
@@ -157,6 +159,55 @@ network is trained and audited again (`run/storage.py`, [run_recovery.md](run_re
   not return to it, and the report counts it. This is the default `failure_policy: skip`.
   The optional policy below supplies a separate synthetic constraint.
 
+## The search on several ranks
+
+```yaml
+acquisition:
+  audit:
+    search_ranks: all     # off by default; or a number of ranks, rank 0 included
+```
+
+A search climbs from 128 uniform starts per parameter, as many vertices and the best training
+points, which is 12 672 starts for 49 parameters. The starts climb independently of one
+another, but on rank 0, while the other ranks wait for the round's true evaluations. With
+`search_ranks` the starts of a search are divided equally among the ranks, rank 0 included.
+Each rank climbs its share, and rank 0 collects the end points and merges them as before.
+This applies to the quick and the full searches of the rounds and to the final checks. A
+share has at least 128 starts, so that a search of fewer than 256 starts remains on rank 0,
+and a large search on many ranks uses only as many of them as have 128 starts each.
+
+The maxima are those of rank 0 alone up to rounding. In exact arithmetic the end point of a
+start does not depend on the other starts of its batch. However, the matrix products of a
+batch of another size are rounded differently, and 400 ascent steps amplify the difference
+for a few starts. Measured on a 5 × 512 network with 49 parameters (12 672 starts on four
+ranks): 27% of the end points were identical, the median difference was 5 × 10⁻⁷ box
+widths, 2 of the 12 672 starts ended more than 10⁻³ box widths apart, and both searches
+found the same 50 distinct maxima with the same values to the three decimals printed. A run
+with the key is therefore not number for number the run without it, and it depends on the
+number of ranks at that level.
+
+The workers read the network from a file which rank 0 writes once per audit
+(`audit/search_model_it_N.keras`, removed when the audit ends) and receive the weights with
+each search, since the fine-tunes change them. A share which fails on a worker is climbed
+on rank 0, and the log names the rank. With a training region the workers project with the
+region's own file. The report has `search_ranks`, the largest number of ranks a search of
+that audit used, and the log has one line per audit: "the climbs of a search are shared
+among the ranks (12672 starts on 48 ranks)".
+
+The cost is memory. A rank which climbs runs TensorFlow from its first share until the run
+ends: about 1 GB resident per rank on the laptop for the network above. On a node of 48
+ranks that is about 45 GB beside the likelihood, and a number in place of `all` limits it.
+The ranks which train members (`training.members`) keep their device and threads, and all
+other ranks climb on the CPU with one thread. If TensorFlow already ran on a rank with
+another number of threads, the log warns once.
+
+Measured on the laptop (16 December 2026, the network above, four ranks): a search took
+90 and 103 s shared compared with 129 s on rank 0 alone, where rank 0's TensorFlow used
+about two cores. The gain on a cluster node, where rank 0 has 8 or 16 threads and 47 ranks
+wait, has not been measured, and no real run has used the key. Do not make it a default on
+this. Unit tests in `tests/test_audit_search.py` (the ranks imitated in one process), and
+the loop on two ranks in `tests/mpi_audit_search_smoke.py`.
+
 ## The chain search
 
 ```yaml
@@ -200,7 +251,13 @@ Four rules follow from the search being a last look:
 - **The chain is not run twice.** When the network after the audit is the one the last look
   sampled (nothing was flagged, or nothing changed afterwards), the sampling step takes
   that chain: "Sampling: the chain of the audit's last look is this network's; it is not
-  run again". The cooling is then done a second time by the boost.
+  run again". The boost then also takes the walkers which that look cooled and climbed
+  (16 December 2026): the look cools with the boost's own arguments and seed, so they are
+  the walkers the boost would make, and the boost's log says "the walkers are those the
+  audit's last look cooled and climbed for this network: not done again" (`cooled_walkers:
+  reused` in the `search` of `boost_it_N.json`). Before, the boost cooled and climbed them
+  a second time. The sampler's random numbers differ between two coolings, so a boost with
+  the walkers passed on is not number for number the boost which cooled its own.
 - **The settled network is looked at too.** A settling fine-tune (see "The fit is checked")
   changes the weights after the last round's look, and the boost samples those weights. The
   final check on them is the climbs and the chain search together (`final_search`: `stage:

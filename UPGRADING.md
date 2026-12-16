@@ -23,7 +23,9 @@ near the best, and the bridge evidence of a boost's mode or a region's cell fits
 the other half (21 November 2026). Random rows of the chain, as before, made that ln Z 0.26 to 0.27 low on 44-parameter networks, and less with
 fewer parameters ([guide](docs/boost.md), "Weights"): a boost's ln Z and its modes' weights differ from those of the same network sampled before.
 Cached chains of a region of several cells (`posterior_it_N.npz`, derived chains) keep the weights they were drawn with until they are sampled
-again.
+again. With `acquisition.audit.chain` (opt-in), a boost whose chain is that of the audit's last look takes the walkers which that look
+cooled and climbed and does not cool them again (16 December 2026): the boost's modes and points are statistically those of before, not
+number for number ([guide](docs/audit_optima.md), "The chain search").
 
 The learning rate stays fixed unless `training.lr_schedule: plateau` is asked for, which real runs have done.
 
@@ -63,6 +65,9 @@ None of these changes a result ([a run's files](docs/run_files.md)):
   settled audit's `final_search`, with the chain search or without, now says `stage: settled`.
 - The `search` of `boost_it_N.json` (the mode search's info) gains `climb`: `whitened` or `box`, the climb it used
   (7 December 2026).
+- The `search` of `boost_it_N.json` gains `cooled_walkers: reused` when the boost took the cooled walkers of the audit's
+  last look (16 December 2026). With `acquisition.audit.search_ranks` (opt-in) the audit's report gains `search_ranks`,
+  the largest number of ranks one of its searches used.
 
 ## What is refused now
 

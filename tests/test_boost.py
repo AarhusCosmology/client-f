@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import tensorflow as tf
@@ -60,6 +61,45 @@ class CooledPeaks(unittest.TestCase):
         # walker for walker what the boost's mode search starts from, with the same seed
         again, _ = cooled_peaks(predict, LOWER, UPPER, tempered(), 7.0, walkers=64, cool_steps=300, seed=2)
         self.assertEqual(again.shape, summits.shape)
+
+
+class CooledWalkersHandedOn(unittest.TestCase):
+    """posterior_modes' `cooled`: the walkers the audit's chain search has cooled and climbed
+    (cooled_peaks, with the boost's own arguments and seed) are not cooled a second time."""
+
+    def test_the_modes_are_found_from_the_walkers_given(self):
+        from sampling import modes as search
+
+        tf.keras.utils.set_random_seed(4)
+        predict = two_peaks()
+        cooled = search.cooled_peaks(predict, LOWER, UPPER, tempered(), 7.0, walkers=64, cool_steps=300, seed=3)
+        said = []
+        with mock.patch.object(search, "_cool", side_effect=AssertionError("cooled again")):
+            modes, info = posterior_modes(predict, LOWER, UPPER, tempered(), 7.0, seed=3, log=said.append,
+                                          cooled=cooled, **SETTINGS)
+        self.assertEqual(len(modes), 2)
+        self.assertEqual(info["cooled_walkers"], "reused")
+        self.assertTrue(any("not done again" in line for line in said))
+        # the same draws of the generator as a search that cools: the same temperatures and record
+        _, own = posterior_modes(predict, LOWER, UPPER, tempered(), 7.0, seed=3, log=lambda *_: None, **SETTINGS)
+        self.assertNotIn("cooled_walkers", own)
+        self.assertEqual(own["temperatures"], info["temperatures"])
+
+    def test_walkers_of_another_shape_are_refused(self):
+        cooled = (np.zeros((32, NDIM)), np.zeros((32, NDIM)))
+        with self.assertRaises(ValueError):
+            posterior_modes(two_peaks(), LOWER, UPPER, tempered(), 7.0, seed=3, log=lambda *_: None,
+                            cooled=cooled, **SETTINGS)
+
+    def test_draw_boost_hands_them_to_the_mode_search(self):
+        found = posterior_modes(two_peaks(), LOWER, UPPER, tempered(), 7.0, seed=1, log=lambda *_: None, **SETTINGS)
+        config = BoostConfig.from_dict(dict(n=20, start_iteration=1, **SETTINGS))
+        cooled = (np.zeros((64, NDIM)), np.zeros((64, NDIM)))
+        with mock.patch("dataset.boost.posterior_modes", return_value=found) as searched:
+            draw_boost(two_peaks(), LOWER, UPPER, tempered(), 7.0, config, seed=1, log=lambda *_: None, cooled=cooled)
+            self.assertIs(searched.call_args.kwargs["cooled"], cooled)
+            draw_boost(two_peaks(), LOWER, UPPER, tempered(), 7.0, config, seed=1, log=lambda *_: None)
+            self.assertNotIn("cooled", searched.call_args.kwargs)
 
 
 class Configuration(unittest.TestCase):

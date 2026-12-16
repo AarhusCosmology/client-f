@@ -812,8 +812,14 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                     walkers=512, cool_steps=2000, steps=10000, components=6, seed=None, log=print,
                     mixing=None, candidate_barrier=1.0, mode_depth=None, bridge_split="walkers",
                     bridge_ensembles=None, chain_sampler="aies", hmc_iterations=500, hmc_warmup=300,
-                    hmc_max_blocks=10, hmc_fallback_leapfrog=64, whiten_climb=True):
+                    hmc_max_blocks=10, hmc_fallback_leapfrog=64, whiten_climb=True, cooled=None):
     """The modes of exp(predict) inside the box, with T = 1 samples and the evidence of each.
+
+    cooled: None (the default), or what cooled_peaks returned for this very predict, tempered,
+    temperature, walkers, cool_steps, seed and whiten_climb: (summits, cooled walkers). The
+    walkers are then not cooled and climbed again (the audit's chain search has just done both,
+    acquisition.audit.chain); the generator's draws are the same either way, and
+    info["cooled_walkers"] says "reused".
 
     predict: TensorFlow function (n, ndim) -> (n,). tempered: positions from a chain at
     `temperature` (at least `walkers` of them are used). Returns (modes, info): modes is a list,
@@ -885,11 +891,19 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
     values = as_numpy(predict)
     tempered = np.asarray(tempered, np.float32).reshape(-1, len(lower))
     start = tempered[rng.choice(len(tempered), walkers, replace=len(tempered) < walkers)]
-    sampler, beta, _ = _ensemble(predict, lower, upper, walkers)
     down = _ladder(max(float(temperature), 1.0), 1.0, 1.7) if temperature > 1.0 else [1.0]
-    at_one = _cool(sampler, beta, start, down, cool_steps)
-    sampler.reset()
-    peaks = climb(predict, at_one, lower, upper, whiten=whiten_climb)
+    if cooled is None:
+        sampler, beta, _ = _ensemble(predict, lower, upper, walkers)
+        at_one = _cool(sampler, beta, start, down, cool_steps)
+        sampler.reset()
+        peaks = climb(predict, at_one, lower, upper, whiten=whiten_climb)
+    else:
+        # single precision, as the sampler returns them (cooled_peaks hands them on as float64)
+        peaks, at_one = cooled[0], np.asarray(cooled[1], np.float32)
+        if np.shape(at_one) != (walkers, len(lower)) or np.shape(peaks) != (walkers, len(lower)):
+            raise ValueError(f"cooled: {np.shape(peaks)} summits and {np.shape(at_one)} walkers, "
+                             f"not {walkers} of each in {len(lower)} dimensions")
+        log("   the walkers are those the audit's last look cooled and climbed for this network: not done again")
     climbed = "whitened" if whiten_climb and whitening(np.clip(
         (np.asarray(at_one, float) - lower) / (upper - lower), 0.0, 1.0)) is not None else "box"
     test = None
@@ -1018,6 +1032,7 @@ def posterior_modes(predict, lower, upper, tempered, temperature, *, barrier=4.0
                f"acquisition.boost.hmc_fallback_leapfrog)" if "hmc_fallback" in m else ""))
     return modes, dict(temperatures=[float(t) for t in down], dropped_walkers=dropped,
                        walkers=int(walkers), barrier=float(barrier), climb=climbed,
+                       **({} if cooled is None else {"cooled_walkers": "reused"}),
                        **({} if test is None else {"mixing": test}),
                        **({} if mode_depth is None else {"mode_depth": float(mode_depth), "deep_modes": deep}),
                        **({} if bridge_split == "walkers" else {"bridge_split": bridge_split,
