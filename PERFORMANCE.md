@@ -213,8 +213,11 @@ second peak of the iteration.
   audit's searches climb on rank 0 while the other ranks wait; in real runs the audit is about 6% of the wall time.
   With the key the starts of a search are divided among the ranks. On four
   laptop ranks a search of 12 672 starts (49 parameters, 5 × 512 network) took 90 and 103 s compared with 129 s on
-  rank 0 alone, with the same 50 maxima. Each rank which climbs runs TensorFlow, about 1 GB. Not measured on a
-  cluster node ([guide](docs/audit_optima.md), "The search on several ranks").
+  rank 0 alone, with the same 50 maxima. Each rank which climbs runs TensorFlow, about 1 GB on the laptop.
+  On a cluster node it was slower: with 40 ranks and 16 TensorFlow threads on rank 0, two real runs (49 and 16
+  parameters) had quick searches about twice as slow and full searches 1.4 and 2.8 times as slow as without the
+  key, with the same maxima. Leave it off on such a node ([guide](docs/audit_optima.md), "The search on several
+  ranks").
 * **The boost does not cool the audit's walkers again** (16 December 2026). With `acquisition.audit.chain`, when
   the sampling step takes the chain of the audit's last look, the boost takes that look's cooled walkers and their
   summits: one cooling and one set of climbs less per boost.

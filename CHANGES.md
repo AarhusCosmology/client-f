@@ -130,7 +130,9 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
 - **The audit's searches on several ranks.** `audit.search_ranks`, opt-in (16 December 2026): the climbs of a search are
   divided among the MPI ranks, which otherwise wait while rank 0 searches. The maxima are the same up to rounding. Each
   rank which climbs runs TensorFlow (about 1 GB). On four laptop ranks a search of 12 672 starts took 90 to 103 s
-  compared with 129 s; not yet measured on a cluster node ([guide](docs/audit_optima.md), "The search on several ranks").
+  compared with 129 s. On a cluster node of 40 ranks, where rank 0 has 16 TensorFlow threads, the searches of two real
+  runs were 1.4 to 2.8 times slower with the key: leave it off there ([guide](docs/audit_optima.md), "The search on
+  several ranks").
 
 ## The analysis of a finished network
 

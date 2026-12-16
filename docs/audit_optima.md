@@ -196,17 +196,39 @@ among the ranks (12672 starts on 48 ranks)".
 
 The cost is memory. A rank which climbs runs TensorFlow from its first share until the run
 ends: about 1 GB resident per rank on the laptop for the network above. On a node of 48
-ranks that is about 45 GB beside the likelihood, and a number in place of `all` limits it.
+ranks that would be about 45 GB beside the likelihood, and a number in place of `all` limits
+it. On the cluster node below the peak of all 40 ranks together was 3 and 6 GiB above that
+of the run without the key.
 The ranks which train members (`training.members`) keep their device and threads, and all
 other ranks climb on the CPU with one thread. If TensorFlow already ran on a rank with
 another number of threads, the log warns once.
 
 Measured on the laptop (16 December 2026, the network above, four ranks): a search took
 90 and 103 s shared compared with 129 s on rank 0 alone, where rank 0's TensorFlow used
-about two cores. The gain on a cluster node, where rank 0 has 8 or 16 threads and 47 ranks
-wait, has not been measured, and no real run has used the key. Do not make it a default on
-this. Unit tests in `tests/test_audit_search.py` (the ranks imitated in one process), and
-the loop on two ranks in `tests/mpi_audit_search_smoke.py`.
+about two cores.
+
+On a cluster node the key made the searches slower (16 December 2026). Two real likelihoods
+with 49 and 16 parameters ran four networks each on one node of 40 ranks, where rank 0 has
+16 TensorFlow threads, and were compared with the same runs without the key. Seconds per
+search, the mean of the searches of that size:
+
+| parameters | search | starts | ranks | without the key | with the key |
+|---|---|---|---|---|---|
+| 49 | quick | 1696 | 13 | 5.9 | 12.6 |
+| 49 | full | 12 672 | 40 | 37 | 52 |
+| 16 | quick | 640 | 5 | 2.9 | 5.6 |
+| 16 | full | 4224 | 33 | 15 | 42 |
+
+All 33 searches were slower, and the audits of the four networks took about 150 s longer in
+both runs. The key did what it should: in all six rounds of the first network's audit the
+highest maximum and the number of distinct maxima were those of the run without the key, and
+no share failed. The cause of the loss was not measured. Rank 0 with 16 threads is already
+fast on such a node, and with the key it shares the node's cores with the ranks that climb
+on one thread each. The key can therefore only gain where rank 0 has few threads, as on the
+laptop. Leave it off on a node like the one above, and do not make it a default.
+
+Unit tests in `tests/test_audit_search.py` (the ranks imitated in one process), and the
+loop on two ranks in `tests/mpi_audit_search_smoke.py`.
 
 ## The chain search
 

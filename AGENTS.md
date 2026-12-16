@@ -608,8 +608,10 @@ acquisition chain runs; read [docs/audit_optima.md](docs/audit_optima.md). Keep 
   by `send`/`recv` (tags 7321, 7322), never by a broadcast of the starts; a failed share is
   climbed on rank 0; a non-member rank climbs with one thread (`set_up_tensorflow` before
   its first use of TensorFlow), and the memory of TensorFlow on all ranks is the cost.
-  `tests/mpi_audit_search_smoke.py` runs it in the loop on two ranks. Timed on the laptop
-  only; no real run has used it.
+  `tests/mpi_audit_search_smoke.py` runs it in the loop on two ranks. It gained on four
+  laptop ranks and lost on a cluster node (40 ranks, rank 0 with 16 threads: all searches
+  of two real runs 1.4 to 2.8 times slower, same maxima; table in the doc). Do not set it
+  in a run file for such a node or make it a default without a new measurement.
 * The budget is `fraction` × `n_append` per iteration in `rounds` rounds. Few rounds of
   many evaluations is deliberate: a round costs a search and a fine-tune on the master, its
   evaluations are parallel. Do not replace it with many small rounds without the
