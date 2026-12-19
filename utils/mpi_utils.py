@@ -82,6 +82,17 @@ def bcast(obj, root=0):
 _WAKE_TAG = 7301
 _IDLE_POLL_SECONDS = 0.05
 
+# acquisition.idle_points (utils/idle_points.py): this rank's extras, evaluated one at a time in the wait below in
+# place of the sleep. None (always, without the setting): the wait sleeps.
+_IDLE_WORK = None
+_RELEASES = 0       # how many releases this worker has had from rank 0: the n-th is the same broadcast on every worker
+
+
+def set_idle_work(work):
+    """The extras the idle wait evaluates (an object with step() -> bool and called()), or None."""
+    global _IDLE_WORK
+    _IDLE_WORK = work
+
 
 def _idle_wait_for_master(comm, tag=_WAKE_TAG, root=0, poll=_IDLE_POLL_SECONDS,
                           poll_max=None):
@@ -90,14 +101,27 @@ def _idle_wait_for_master(comm, tag=_WAKE_TAG, root=0, poll=_IDLE_POLL_SECONDS,
     `poll` is the first sleep and `poll_max` the ceiling it doubles towards. The
     default is a flat 50 ms, which is right for the long between-phase wait where
     latency is irrelevant.
+
+    With extras (acquisition.idle_points) the rank evaluates the next of them in place of
+    a sleep, and looks for `root`'s message between two of them: the release then waits
+    at most for the point in hand.
     """
+    global _RELEASES
     poll_max = poll if poll_max is None else poll_max
     request = comm.irecv(source=root, tag=tag)
     interval = poll
+    worked = False
     while True:
         received, payload = request.test()
         if received:
+            _RELEASES += 1
+            if worked:
+                _IDLE_WORK.called(_RELEASES)
             return payload
+        if _IDLE_WORK is not None and _IDLE_WORK.step():
+            worked = True
+            continue
+        worked = False
         time.sleep(interval)
         interval = min(interval * 2.0, poll_max)
 

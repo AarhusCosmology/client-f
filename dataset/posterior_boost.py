@@ -14,15 +14,22 @@ import numpy as np
 from dataset.acquisition import select_points
 
 
-def select_posterior_boost(dataset, mode_samples, n, *, seed=None, pool_factor=10, shares=None):
+def select_posterior_boost(dataset, mode_samples, n, *, seed=None, pool_factor=10, shares=None,
+                           extra=0, extra_seed=None, pool_n=None):
     """Return distinct new points and selection diagnostics; never mutate dataset.
 
     Uses the same whitening, k-NN estimator on both sides, and sequential deficit
     updates as normal acquisition. The target temperature is locally overridden
     to one; the run's hot acquisition setting is left unchanged. A finite pool
     may return fewer than n points; there is no unfiltered quota-filling fallback.
+
+    extra (acquisition.idle_points, docs/idle_points.md): up to this many more points in info['extra'], drawn
+    after the n with the retention factors the next point would be drawn with (select_points' extra), from a
+    generator of their own (extra_seed). pool_n: the pool is drawn for this many (the whole boost), n of them
+    taken; n may then be 0.
     """
-    if n < 1 or pool_factor < 1 or not mode_samples:
+    pool_n = n if pool_n is None else max(n, int(pool_n))
+    if n < 0 or pool_n < 1 or pool_factor < 1 or not mode_samples:
         raise ValueError('positive budget/pool_factor and at least one mode required')
     clouds=[np.asarray(x,dtype=np.float32) for x in mode_samples]
     ndim=dataset.inputs.shape[1]
@@ -55,12 +62,15 @@ def select_posterior_boost(dataset, mode_samples, n, *, seed=None, pool_factor=1
     # integer factor here is kept for the selection record.
     distinct=len(np.unique(balanced,axis=0)); n_current=len(dataset.inputs)
     used=pool_factor
-    if n_current>dataset.n_neighbors and distinct-min(pool_factor*n,distinct)<=dataset.n_neighbors:
-        used=max(1,min(pool_factor,(distinct-min(n_current,distinct//2))//n))
+    if n_current>dataset.n_neighbors and distinct-min(pool_factor*pool_n,distinct)<=dataset.n_neighbors:
+        used=max(1,min(pool_factor,(distinct-min(n_current,distinct//2))//pool_n))
     view=SimpleNamespace(inputs=dataset.inputs,knn_index=dataset.knn_index,
                          n_neighbors=dataset.n_neighbors,target_temperature=1.)
     points,info=select_points(view,balanced[:,None,:],np.zeros((len(balanced),1)),
-                             n,1.,used,batch_size=1,rng=rng,exclude_existing=True)
+                             n,1.,used,batch_size=1,rng=rng,exclude_existing=True,
+                             **({} if not extra else dict(extra=int(extra),
+                                extra_rng=np.random.default_rng(extra_seed),
+                                **({} if pool_n==n else dict(pool_append=pool_n)))))
     info.update(target='equal-mode T=1 posterior',modes=len(clouds),states_per_mode=size,
                 requested=n,selected=len(points),evidence_correction_valid=False)
     if shares is not None:

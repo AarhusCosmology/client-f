@@ -30,10 +30,11 @@ def _validate_mapping(cls, data):
             continue
         if bool in kinds and type(value) is not bool:
             raise ValueError(f"{cls.__name__}.{name} must be a YAML boolean, true or false")
+        if str in kinds and isinstance(value, str):
+            continue                      # a word the setting allows; its class checks which (before the
+                                          # integer check: an integer-or-word setting, keep_cores: auto)
         if int in kinds and (isinstance(value, bool) or not isinstance(value, int)):
             raise ValueError(f"{cls.__name__}.{name} must be an integer")
-        if str in kinds and isinstance(value, str):
-            continue                      # a word the setting allows; its class checks which
         if float in kinds or int in kinds:
             if isinstance(value, bool):
                 raise ValueError(f"{cls.__name__}.{name} must be numeric, not boolean")
@@ -555,6 +556,48 @@ class FastSlowConfig:
 
 
 @dataclass(frozen=True)
+class IdlePointsConfig:
+    """acquisition.idle_points: extras for the ranks that wait while rank 0 trains, samples and draws the next batch
+    (utils/idle_points.py, docs/idle_points.md). Beside every batch more points are drawn from the same network; the
+    ranks off rank 0's socket evaluate them whenever they wait for rank 0, and at the next batch those evaluated take
+    the place of as many of its own points: every batch holds the points it would hold without the setting, at most
+    `share` of them drawn by the network before. Absent (the default): no extras are drawn and the loop is exactly as
+    it was.
+
+    In the boosts only (Steen, 19 December 2026): no extras are drawn beside a tempered batch, where the posterior
+    still moves and the hand-over criterion must be taken at the network's own picks; it needs acquisition.boost."""
+
+    # The most of a boost's n the extras of the gap before it may take the place of, and so the extras drawn beside
+    # every boost: those not evaluated by the next boost are dropped.
+    share: float = 1.0
+    # The boosts at the start of the boost phase beside which no extras are drawn. The first boost never takes extras
+    # (nothing is drawn beside a tempered batch); with `after` k the first that does is boost k + 2.
+    after: int = 0
+    # Where the extras are not evaluated. "socket": on any rank of rank 0's socket, which takes ranks bound to
+    # sockets (mpirun --map-by core --bind-to socket; utils/idle_points.setup stops the run otherwise). An integer:
+    # the first this many ranks of rank 0's node, rank 0 included. "auto": as many as TensorFlow's threads
+    # (TF_NUM_INTRAOP_THREADS, 8 where it is not set).
+    keep_cores: int | str = "socket"
+
+    @classmethod
+    def from_dict(cls, d):
+        _validate_mapping(cls, d)
+        share = d.get("share", 1.0)
+        if isinstance(share, (bool, str)) or not 0 < float(share) <= 1:
+            raise ValueError("acquisition.idle_points.share must be a number above 0 and at most 1")
+        keep = d.get("keep_cores", "socket")
+        if isinstance(keep, str):
+            if keep not in ("socket", "auto"):
+                raise ValueError("acquisition.idle_points.keep_cores must be socket, auto or an integer of at least 1")
+        elif isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
+            raise ValueError("acquisition.idle_points.keep_cores must be socket, auto or an integer of at least 1")
+        after = d.get("after", 0)
+        if isinstance(after, bool) or not isinstance(after, int) or after < 0:
+            raise ValueError("acquisition.idle_points.after must be an integer of at least 0")
+        return cls(share=float(share), keep_cores=keep, after=after)
+
+
+@dataclass(frozen=True)
 class AcquisitionConfig:
     n_append: int
     n_neighbors: int
@@ -586,6 +629,9 @@ class AcquisitionConfig:
     # Optional `acquisition.fast_slow:` mapping (k is required).
     fast_slow: FastSlowConfig | None = None
 
+    # Optional `acquisition.idle_points:` mapping (an empty mapping takes every default).
+    idle_points: IdlePointsConfig | None = None
+
     @classmethod
     def from_dict(cls, d):
         if d is not None:
@@ -602,6 +648,7 @@ class AcquisitionConfig:
             audit=cls._section(AuditConfig, d, "audit"),
             boost=cls._section(BoostConfig, d, "boost"),
             fast_slow=cls._section(FastSlowConfig, d, "fast_slow"),
+            idle_points=cls._section(IdlePointsConfig, d, "idle_points"),
         )
 
     @staticmethod
@@ -1488,6 +1535,13 @@ class Config:
         if config.training.members > 1 and config.acquisition.boost is None:
             raise ValueError("training.members acts only on networks trained on boost points: it needs "
                              "acquisition.boost")
+        # The extras are drawn beside the boosts only (Steen, 19 December 2026: never in the tempered phase).
+        if config.acquisition.idle_points is not None and config.acquisition.boost is None:
+            raise ValueError("acquisition.idle_points acts only in the boosts: it needs acquisition.boost")
+        # The members train on the ranks that would evaluate the extras, in the same gap (docs/idle_points.md).
+        if config.training.members > 1 and config.acquisition.idle_points is not None:
+            raise ValueError("acquisition.idle_points cannot be combined with training.members above 1: the members "
+                             "train on the ranks that would evaluate the extras")
         # With member_combine_sampled: kept the audit works on the kept member, the network the loop
         # samples, and a member it fine-tunes is network N in place of the average (client.py,
         # training/members.py audit_replaced). With average its fine-tunes would train the average.

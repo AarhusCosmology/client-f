@@ -84,8 +84,9 @@ def split_by_shares(n, shares):
 
 
 def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, log=print, dataset=None,
-               clusters=None, cooled=None):
-    """Draw up to config.n points; optionally apply posterior density filtering.
+               clusters=None, cooled=None, extra=0, extra_seed=None, n=None):
+    """Draw up to config.n points (`n`, where given: acquisition.idle_points, whose extras took the place of the
+    others; it may be 0, and the modes are found all the same); optionally apply posterior density filtering.
 
     The default samples equally from each mode. Filtered counts can differ and
     underfill. Returns (points, draw); finish_boost receives the true values.
@@ -99,11 +100,16 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
 
     cooled: the audit's cooled walkers and their summits for this network, tempered chain and
     seed, when its chain search has just made them (posterior_modes' `cooled`); None otherwise.
+
+    extra (acquisition.idle_points, docs/idle_points.md): up to this many more points in draw["extra"] (points, the
+    network's values and the modes), clustered as the boost is. With config.density_filter they come out of the
+    filter after the boost's own points (one weighted draw with the retention factors the next point would have);
+    without it, rows of the modes' chains in the boost's shares. From a generator of their own (extra_seed).
     """
     rng = np.random.default_rng(seed)
     outer = None if clusters is None else clusters.get("outer")
     group = 1 if clusters is None else int(clusters["k"]) * (1 if outer is None else int(outer["k"]))
-    n = -(-config.n // group)
+    n = -(-(config.n if n is None else int(n)) // group)
     modes, info = posterior_modes(
         predict, lower, upper, tempered, temperature, barrier=config.barrier,
         min_share=config.min_share, walkers=config.walkers, cool_steps=config.cool_steps,
@@ -126,14 +132,23 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
     if shares is not None and np.any(shares < 1):
         log(f"   balance floor {config.balance_floor:g}: shares of the modes "
             + ", ".join(f"{s:.3g}" for s in shares) + " (a mode lighter than the floor gets its weight over it)")
-    if config.density_filter:
+    # acquisition.idle_points: with the density filter the extras come out of the same filter, after the boost's
+    # own points (select_posterior_boost's extra), from a pool drawn for the whole boost, so that they go where the
+    # training set and this boost leave points missing, as the boost's own do.
+    n_extra = -(-int(extra) // group) if extra else 0
+    filtered = bool(config.density_filter) and (n > 0 or n_extra > 0)
+    filtered_extra = None
+    if filtered:
         if dataset is None:
             raise ValueError("filtered boost requires the current training dataset")
         from dataset.posterior_boost import select_posterior_boost
         selected, selection = select_posterior_boost(
             dataset, [m["x"] for m in modes], n,
             seed=seed, pool_factor=config.pool_factor,
-            **({} if shares is None else {"shares": shares}))
+            **({} if shares is None else {"shares": shares}),
+            **({} if not n_extra else dict(extra=n_extra, extra_seed=extra_seed,
+                                           pool_n=-(-int(config.n) // group))))
+        filtered_extra = selection.pop("extra", None)
         # Keep the mode membership of the sampled states, not a new classifier.
         keys = {row.tobytes() for row in selected}
         for k, mode in enumerate(modes):
@@ -147,23 +162,63 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
             points.append(mode["x"][rows])
             predicted.append(mode["f"][rows])
             label.append(np.full(len(rows), k))
-        if not len(selected):
+        if n and not len(selected):
             raise RuntimeError("posterior density filter accepted no points; no unfiltered top-up")
         if keys:
             raise RuntimeError("selected boost coordinates lost their sampled mode membership")
         if "pool_factor_used" in selection:
             log(f"   density filter: {selection['distinct_states']} distinct states, too few for a pool of "
                 f"{config.pool_factor} x {n} and a reference sample: pool factor {selection['pool_factor_used']}")
-        log(f"   density filter: {len(selected)}/{n} accepted; no unweighted evidence correction")
+        log(f"   density filter: {len(selected)}/{n} accepted; no unweighted evidence correction"
+            + ("" if filtered_extra is None else f"; {len(filtered_extra)}/{n_extra} extras drawn after them"))
     counts = split_evenly(n, len(modes)) if shares is None else split_by_shares(n, shares)
     for k, (mode, count) in enumerate(zip(modes, counts)):
-        if config.density_filter:
+        if filtered:
             break
         # Sample chain rows, not distinct coordinates: rejected proposals carry mass.
         rows = rng.choice(len(mode["x"]), size=count, replace=count > len(mode["x"]))
         points.append(mode["x"][rows])
         predicted.append(mode["f"][rows])
         label.append(np.full(len(rows), k))
+    extra_draw = None
+    if extra:
+        extra_started = time.monotonic()
+        extra_rng = np.random.default_rng(extra_seed)
+        extra_points, extra_predicted, extra_label = [], [], []
+        if filtered:
+            # The filter's extras, with the mode membership of their sampled states (as the boost's own above).
+            keys = {row.tobytes() for row in np.ascontiguousarray(filtered_extra, dtype=np.float32)}
+            for k, mode in enumerate(modes):
+                _, first = np.unique(mode["x"].astype(np.float32), axis=0, return_index=True)
+                rows = []
+                for i in first:
+                    key = mode["x"][i].astype(np.float32).tobytes()
+                    if key in keys:
+                        rows.append(i)
+                        keys.remove(key)
+                extra_points.append(mode["x"][rows])
+                extra_predicted.append(mode["f"][rows])
+                extra_label.append(np.full(len(rows), k))
+            if keys:
+                raise RuntimeError("the filtered extras lost their sampled mode membership")
+        else:
+            extra_counts = (split_evenly(n_extra, len(modes)) if shares is None
+                            else split_by_shares(n_extra, shares))
+            for k, (mode, count) in enumerate(zip(modes, extra_counts)):
+                rows = extra_rng.choice(len(mode["x"]), size=count, replace=count > len(mode["x"]))
+                extra_points.append(mode["x"][rows])
+                extra_predicted.append(mode["f"][rows])
+                extra_label.append(np.full(len(rows), k))
+        if outer is not None:
+            _cluster(predict, lower, upper, modes, extra_points, extra_predicted, extra_label,
+                     dict(k=outer["k"], slow=outer["slow"], steps=clusters["steps"]), extra_rng, lambda *_: None)
+        if clusters is not None:
+            _cluster(predict, lower, upper, modes, extra_points, extra_predicted, extra_label, clusters, extra_rng,
+                     lambda *_: None)
+        # whole clusters: with boost_k the extras are ceil(extra / group) clusters, up to group - 1 points more
+        extra_draw = dict(points=np.concatenate(extra_points).astype(np.float32),
+                          predicted=np.concatenate(extra_predicted).astype(float), label=np.concatenate(extra_label),
+                          seconds=time.monotonic() - extra_started)
     summary = [dict(weight=m["weight"], log_evidence=m["log_evidence"], log_evidence_error=m.get("log_evidence_error"),
                     log_evidence_spread=m["log_evidence_spread"], efficiency=m["efficiency"],
                     walkers=m["walkers"], peak=np.asarray(m["peak"], float).tolist(),
@@ -190,10 +245,11 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
                         label=np.concatenate(label), modes=summary, info=info,
                         selection=selection,
                         # a cluster's members are not independent draws: no unweighted correction from them either
-                        evidence_correction_valid=not config.density_filter and clusters is None,
+                        evidence_correction_valid=not (config.density_filter and n) and clusters is None,
                         **({} if clusters is None else {"clusters": dict(
                             k=int(clusters["k"]), modes=cluster_reports,
-                            **({} if outer is None else {"outer": dict(k=int(outer["k"]), modes=outer_reports)}))}))
+                            **({} if outer is None else {"outer": dict(k=int(outer["k"]), modes=outer_reports)}))}),
+                        **({} if extra_draw is None else {"extra": extra_draw}))
 
 
 def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log, what="a cluster"):
@@ -473,7 +529,9 @@ def finish_boost(directory, iteration, names, draw, inputs, targets, log=print, 
     frame["mode"] = draw["label"] + 1
     with atomic_path(directory / f"boost_it_{iteration}.csv") as temporary:
         frame.to_csv(temporary, index=False)
-    report.update(iteration=int(iteration), search=draw["info"], created=time.strftime("%Y-%m-%d %H:%M:%S"))
+    report.update(iteration=int(iteration), search=draw["info"], created=time.strftime("%Y-%m-%d %H:%M:%S"),
+                  # acquisition.idle_points: the boost's own points the report stands on (fresh and extras)
+                  **({"idle": draw["idle"]} if "idle" in draw else {}))
     for m, extra in zip(report["modes"], draw["modes"]):
         m.update({key: extra[key] for key in extra if key != "weight"})
     _write(directory / f"boost_it_{iteration}.json", report)

@@ -32,7 +32,13 @@ def _deduplicate(chain, logposts):
 
 def select_points(dataset, chain, logposts, n_append, mcmc_temperature,
                   pool_factor, blas_distances=True, batch_size=10, rng=None,
-                  exclude_existing=False):
+                  exclude_existing=False, extra=0, extra_rng=None, pool_append=None):
+    """extra (acquisition.idle_points, docs/idle_points.md): after the batch, up to this many more points in
+    metrics["extra"], one weighted draw without replacement from the pool points the batch did not take, with the
+    retention factors the next point would be drawn with; from `extra_rng`, so the batch is the one it was.
+
+    pool_append (acquisition.idle_points): the pool is drawn for a batch of this many, `n_append` of them taken: the
+    extras of the gap before took the place of the others, and the batch is drawn from the pool a whole one has."""
     rng = np.random if rng is None else rng
     knn_index = dataset.knn_index
     ndim = knn_index.ndim
@@ -58,7 +64,7 @@ def select_points(dataset, chain, logposts, n_append, mcmc_temperature,
     # q ∝ L^(1/T); drawing them disjointly keeps a pool point from turning up as its
     # own nearest neighbor in the reference index below.
     n_available = int(np.count_nonzero(weights))
-    pool_requested = pool_factor * n_append
+    pool_requested = pool_factor * (n_append if pool_append is None else max(n_append, int(pool_append)))
     pool_size = min(pool_requested, n_available)
     n_reference = min(n_current, n_available - pool_size)
     # A chain that barely moved can hold fewer distinct states than the pool asks for: the
@@ -277,5 +283,17 @@ def select_points(dataset, chain, logposts, n_append, mcmc_temperature,
     }
     if split:
         metrics.update(pool_size=pool_size, pool_size_requested=pool_requested)
+    if extra:
+        # The retention factors of the loop's next pass, drawn from all at once: the extras do not see each other's
+        # density, as the members of one of its passes do not.
+        log_rho_merged = np.log(n_neighbors) - log_ball_vol - (0.5 * ndim) * np.log(r_k_sq_merged)
+        log_D = np.log(n_current + 1) - np.log(n_reference) + log_rho_reference - log_rho_merged
+        a = np.zeros_like(log_D)
+        positive = selected_mask & (log_D > 0.0)
+        a[positive] = -np.expm1(-log_D[positive])
+        n_extra = min(int(extra), int(np.count_nonzero(a)))
+        drawn = (np.random.default_rng() if extra_rng is None else extra_rng).choice(
+            pool_size, size=n_extra, replace=False, p=a / a.sum()) if n_extra else np.array([], int)
+        metrics["extra"] = pool[drawn]
 
     return pool[selected_indices], metrics

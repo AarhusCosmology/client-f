@@ -21,6 +21,11 @@
 # Use mpirun with --bind-to none rather than srun, so that rank 0's TensorFlow threads can use
 # the cores the idle workers leave; during a training the workers should be near 0% CPU. On one
 # 48-core machine one thread per rank gave about twice the evaluations per core-hour of 16 x 4.
+# MPI_LAUNCHER replaces that launch: acquisition.idle_points (docs/idle_points.md) needs ranks bound to sockets,
+#
+#   MPI_LAUNCHER="mpirun --map-by core --bind-to socket" sbatch submit_client.sh <RUN>
+#
+# which on a node of two sockets also trains about a fifth faster than unbound (docs/idle_points.md).
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 mkdir -p logs
@@ -57,7 +62,7 @@ export TF_CPP_MIN_LOG_LEVEL=1
 # PYTHONPATH and CLASS++ build of the run's job.env: a rank without them would import the environment's classy, and with
 # neither variable launch.py's check of the build would let that pass. The GPUs are CLiENT's business (utils/devices.py):
 # rank 0 and the ranks that train members (training.members) take one each, and every other rank hides them from itself.
-mpirun --bind-to none -n "${SLURM_NTASKS:-1}" -x CLIENT_MPI_SCHEDULE ${CLIENT_LOAD_GROUP:+-x CLIENT_LOAD_GROUP} \
+${MPI_LAUNCHER:-mpirun --bind-to none} -n "${SLURM_NTASKS:-1}" -x CLIENT_MPI_SCHEDULE ${CLIENT_LOAD_GROUP:+-x CLIENT_LOAD_GROUP} \
   ${CLIENT_REFUSED_VALUE:+-x CLIENT_REFUSED_VALUE} ${PYTHONPATH:+-x PYTHONPATH} ${CLASSPP_GUARD_DIR:+-x CLASSPP_GUARD_DIR} \
   ${CLASSPP_BUILD_DIR:+-x CLASSPP_BUILD_DIR -x CLASSPP_BUILD_COMMIT} ${CLASSPP_COMMIT:+-x CLASSPP_COMMIT} ${CLIENT_HPC_DIR:+-x CLIENT_HPC_DIR} \
   python launch.py "$DOMAIN" "${CLIENT_ARGS[@]}"

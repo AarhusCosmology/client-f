@@ -143,6 +143,87 @@ def evaluate_true(likelihood, samples, group=1):
     return inputs, targets, derived
 
 
+def count_idle_points(collected, likelihood, boost, cap):
+    """acquisition.idle_points (docs/idle_points.md), master only: of the extras `idle_points.collect` returned, those
+    that take the place of points of this acquisition's batch: drawn beside a batch of its kind (`boost`), in whole
+    clusters, at most `cap` points (whole clusters of it). Returns (inputs, targets, derived, record): every counted
+    point, in clusters as drawn, with NaN where its evaluation failed, as a batch's values are; record["counted"] how
+    many points of the batch they take the place of."""
+    from utils import idle_points
+
+    points, values, record = collected
+    group = max(1, int(record.get("group", 1)))
+    same = bool(record["boost"]) == bool(boost)
+    rows = np.flatnonzero(idle_points.whole_clusters(record))[:max(0, int(cap)) // group * group] if same else []
+    width = 1 + likelihood.n_derived
+    table = np.vstack([np.full(width, np.nan) if values[i] is None else np.asarray(values[i], float).reshape(-1)
+                       for i in rows]) if len(rows) else np.empty((0, width))
+    targets, derived = likelihood.split_evaluations(table)
+    failed = sum(1 for i in rows if values[i] is None)
+    record.update(counted=int(len(rows)), other_kind=not same,
+                  cut_off=int(np.count_nonzero(~idle_points.whole_clusters(record))) if len(values) else 0,
+                  nonfinite=int(np.count_nonzero(~np.isfinite(targets)) - failed))
+    inputs = np.asarray(points, np.float32)[rows] if len(rows) else np.empty((0, likelihood.ndim), np.float32)
+    return inputs, targets, derived, record
+
+
+def complete_boost_report(pending, collected, likelihood, directory, ignore, log=print_master):
+    """acquisition.idle_points, master only: the report of the boost of network pending["iteration"] once more, on its
+    fresh points and the extras it drew that came back from the gap after it (posterior draws of the same network,
+    which no network before the next one has seen; dataset/boost.py finish_boost). Returns the report, or None where
+    none of them came back."""
+    from dataset.boost import finish_boost
+
+    points, values, _ = collected
+    extra = pending["extra"]
+    position = {row.tobytes(): i for i, row in enumerate(np.ascontiguousarray(extra["points"], np.float32))}
+    rows, inputs, found = [], [], []
+    for x, value in zip(np.ascontiguousarray(points, np.float32), values):
+        i = position.get(x.tobytes())
+        if i is not None and value is not None:
+            rows.append(i)
+            inputs.append(x)
+            found.append(np.asarray(value, float).reshape(-1))
+    if not rows:
+        return None
+    targets, _ = likelihood.split_evaluations(np.vstack(found))
+    draw = pending["draw"]
+    combined = dict(draw, points=np.concatenate([draw["points"], extra["points"][rows]]),
+                    predicted=np.concatenate([draw["predicted"], extra["predicted"][rows]]),
+                    label=np.concatenate([draw["label"], extra["label"][rows]]),
+                    idle=dict(draw["idle"], own_extras=int(len(rows))))
+    log(f"   the report of boost {pending['iteration']} once more, with {len(rows)} of its extras, evaluated in the gap "
+        "after it:")
+    return finish_boost(directory, pending["iteration"], likelihood.param_names, combined,
+                        np.concatenate([np.asarray(pending["inputs"], np.float32).reshape(-1, likelihood.ndim),
+                                        np.asarray(inputs, np.float32)]),
+                        np.concatenate([np.asarray(pending["targets"], float).ravel(), targets]), log=log,
+                        ignore=ignore)
+
+
+def store_held_out(metrics_tracker, iteration, error):
+    """acquisition.idle_points: a boost's error at its points, once its report is complete, in its acquisition's row."""
+    row = metrics_tracker.acquisition_metrics.get(iteration)
+    if row is not None:
+        error = error or {}
+        row.held_out_n, row.held_out_rms, row.held_out_bias = error.get("n"), error.get("rms"), error.get("bias")
+        row.held_out_sd, row.held_out_largest = error.get("sd"), error.get("largest")
+
+
+def record_idle_points(record, directory, iteration, added, handed_out=0, drawing_seconds=None, log=print_master):
+    """acquisition.idle_points, master only: RUN/idle_points/idle_it_N.json, the extras collected at acquisition N
+    (drawn by network N - 1: how many were handed out, evaluated, counted and added, per rank) and those handed out
+    after it, and the log's lines on them."""
+    record.update(iteration=int(iteration), drawn_by_network=int(iteration) - 1 if record["handed"] else None,
+                  added=int(added), handing_out=int(handed_out or 0),
+                  drawing_seconds=None if drawing_seconds is None else round(float(drawing_seconds), 2))
+    directory.mkdir(exist_ok=True)
+    (directory / f"idle_it_{iteration}.json").write_text(json.dumps(record, indent=1))
+    if record["handing_out"]:
+        log(f"   idle ranks: {record['handing_out']} extras of network {iteration} handed out"
+            + ("" if drawing_seconds is None else f" (drawn in {drawing_seconds:.1f} s)"))
+
+
 def _journal_written(likelihood):
     """This rank's share of a batch is done: its call journal writes what it holds (run/objective_calls.py)."""
     journal = getattr(likelihood, "_client_calls", None)
@@ -157,7 +238,7 @@ def _evaluator(likelihood):
 
 
 def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, directory, master, clusters=None,
-                      cooled=None):
+                      cooled=None, extra=0, n=None):
     """The points of a boost iteration: the master draws them while the workers sleep.
 
     Returns (points, draw, boosting) on every rank; points and draw are None on a worker.
@@ -167,6 +248,8 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
     writes RUN/boost/fallback_it_N.json. predict, tempered, dataset and directory are the
     master's; a worker passes None. clusters: acquisition.fast_slow.boost_k (dataset/boost.py draw_boost).
     cooled: the cooled walkers of the audit's chain search when the chain is this network's (draw_boost).
+    extra, n: acquisition.idle_points, the extras drawn beside the boost (draw["extra"]) and the boost's own points
+    where extras of the gap before it took the place of the others.
     """
     points = draw = None
     boosting = True
@@ -182,6 +265,9 @@ def draw_boost_points(cfg, predict, lower, upper, tempered, iteration, dataset, 
                 dataset=dataset,
                 **({} if clusters is None else {"clusters": clusters}),
                 **({} if cooled is None else {"cooled": cooled}),
+                **({} if not extra else {"extra": extra, "extra_seed": None if cfg.seed is None
+                                         else cfg.seed + 179424691 * (iteration + 1)}),
+                **({} if n is None else {"n": n}),
             )
         except NoModeFound as error:
             points = draw = None
@@ -877,6 +963,26 @@ def run_client(args):
                 targets=values,
                 ess_floor=cfg.training.msre_ess_floor,
             )
+
+    # ---- Points for the idle ranks (acquisition.idle_points, docs/idle_points.md) ----
+    # Which ranks get extras, once; without the setting none, and the loop is exactly as it was.
+    idle_ranks = 0
+    idle_extras = None      # the master's extras drawn beside this iteration's batch: (points, group, seconds, boost)
+    idle_pending = None     # the master's boost whose report waits for its extras (complete_boost_report)
+    if cfg.acquisition.idle_points is not None:
+        from utils import idle_points
+
+        idle_ranks = idle_points.setup(cfg.acquisition.idle_points.keep_cores)
+        keep = idle_points.keep_cores(cfg.acquisition.idle_points.keep_cores)
+        kept = "the ranks of rank 0's socket" if keep == "socket" else f"the first {keep} ranks of rank 0's node"
+        after = cfg.acquisition.idle_points.after
+        print_master(
+            f"acquisition.idle_points: extras beside the boosts (none beside a tempered batch) for {idle_ranks} of "
+            f"{get_size()} ranks, {kept} kept for its training"
+            + (f"; none beside the first {after} boosts" if after else "")
+            if idle_ranks else
+            f"acquisition.idle_points: no rank to give extras to ({kept} are all there are, or there is no MPI): no "
+            "extras are drawn")
 
     # ---- Main loop ----
     for iteration in range(run.start_iteration, final_iteration + 1):
@@ -1752,10 +1858,68 @@ def run_client(args):
             # them from gets an ordinary iteration instead (draw_boost_points).
             boost_config = cfg.acquisition.boost
             boosting = boost_config is not None and iteration >= boost_start
+            # acquisition.idle_points (docs/idle_points.md), every rank: collect the extras evaluated since the last
+            # batch, before this one is drawn. Those of this acquisition's kind, in whole clusters, up to `share` of
+            # it, join the training set now and take the place of as many of its own points, so that its density
+            # filter places the fresh ones around them. Those of the boost before complete its report.
+            idle_counted = 0              # points of this batch that extras take the place of
+            idle_record = None            # the master's record of the collection (record_idle_points)
+            idle_added = 0
+            idle_inputs, idle_targets = np.empty((0, likelihood.ndim), np.float32), np.empty(0)
+            if idle_ranks:
+                collected = idle_points.collect()
+                if master:
+                    if idle_pending is not None and collected[2]["boost"]:
+                        report = complete_boost_report(idle_pending, collected, likelihood, run.run_dir / "boost",
+                                                       getattr(likelihood, "refused_value", None))
+                        if report is not None:
+                            store_held_out(metrics_tracker, idle_pending["iteration"], report.get("error"))
+                    idle_pending = None
+                    group_now = boost_group if boosting else 1 if fast_slow is None else fast_slow.group
+                    size_now = boost_config.n if boosting else cfg.acquisition.batch(iteration) * group_now
+                    idle_inputs, idle_targets, idle_derived, idle_record = count_idle_points(
+                        collected, likelihood, boosting, int(cfg.acquisition.idle_points.share * size_now))
+                    idle_counted = idle_record["counted"]
+                    finite = np.isfinite(idle_targets)
+                    before = len(dataset.inputs)
+                    dataset.add_data(inputs=idle_inputs[finite], targets=idle_targets[finite],
+                                     derived=idle_derived[finite])
+                    idle_added = len(dataset.inputs) - before
+                    r = idle_record
+                    if r["handed"]:
+                        print_master(
+                            f"   idle ranks: {r['evaluated']} of the {r['handed']} extras of network {iteration - 1} "
+                            f"evaluated on {r['ranks_evaluating']} ranks while rank 0 worked alone"
+                            + (f"; {r['counted']} take the place of as many of this "
+                               f"{'boost' if boosting else 'batch'}'s {size_now} points ({idle_added} added)"
+                               if r["counted"] else "")
+                            + (f"; drawn beside a {'boost' if r['boost'] else 'tempered batch'}, they count for nothing "
+                               "here and are not added" if r["other_kind"] else "")
+                            + (f"; {r['cut_off']} in clusters the collection cut off count for nothing"
+                               if r["cut_off"] else "")
+                            + (f", {r['failed']} failed" if r["failed"] else "")
+                            + (f"; {r['waits']} calls to the ranks waited for a point in hand, at most "
+                               f"{r['longest_wait']:.1f} s and {r['waited']:.1f} s in all" if r["waits"] else ""))
+                        for failure in r["failures"]:
+                            print_master(f"      {failure}")
+            # The extras drawn beside this boost: as many as `share` of the next where a later boost collects them;
+            # beside the last boost, as many as it lacks fresh points, for its report only (collected after the loop).
+            # In the boosts only (Steen, 19 December 2026): none beside a tempered batch, and none beside the first
+            # `after` boosts.
+            idle_extra = 0
+            if (idle_ranks and master and boosting
+                    and iteration - boost_start >= cfg.acquisition.idle_points.after):
+                share = cfg.acquisition.idle_points.share
+                if iteration + 1 < final_iteration:
+                    idle_extra = int(np.ceil(share * boost_config.n))
+                else:
+                    idle_extra = idle_counted
             if boosting:
                 print_master(
                     f"Boost: {boost_config.n} posterior samples of the network (T = 1) "
                     f"in place of the tempered batch"
+                    + (f", {idle_counted} of them the extras of network {iteration - 1} above: "
+                       f"{boost_config.n - idle_counted} drawn now" if idle_counted else "")
                 )
                 if master:
                     acquisition_start_time = time.monotonic()
@@ -1774,7 +1938,27 @@ def run_client(args):
                                       {"outer": dict(k=fast_slow.outer.boost_k, slow=outer_index)}))
                               if master and boost_group > 1 else None),
                     cooled=audit_cooled if master else None,
+                    extra=idle_extra,
+                    n=boost_config.n - idle_counted if idle_counted else None,
                 )
+                if master and not boosting:
+                    # The boost found no mode and this iteration acquires a tempered batch: no extras beside it,
+                    # and the boost extras counted above (already in the training set, where they stay) take the
+                    # place of none of its points, nor enter its held-out error.
+                    idle_extra = 0
+                    if idle_counted:
+                        print_master(f"   the {idle_counted} extras of network {iteration - 1} stay in the training "
+                                     "set beside this tempered batch, which draws all its points")
+                        idle_record.update(fallback=True, counted=0)
+                        idle_counted = 0
+                        idle_inputs = np.empty((0, likelihood.ndim), np.float32)
+                        idle_targets = np.empty(0)
+                if master and boosting and idle_ranks:
+                    boost_extra = boost_draw.pop("extra", None)
+                    boost_draw["idle"] = dict(n=int(boost_config.n), older=int(idle_counted),
+                                              fresh=int(len(boost_draw["points"])), own_extras=0)
+                    if boost_extra is not None:
+                        idle_extras = (boost_extra["points"], boost_group, boost_extra["seconds"], True)
                 if master and boosting:
                     chain = None
                     logposts = None
@@ -1782,11 +1966,15 @@ def run_client(args):
                     sampler = None
             # acquisition.n_append_step: the tempered batch grows by a fixed number of points per network.
             n_batch = cfg.acquisition.batch(iteration)
+            # acquisition.idle_points: the extras above take the place of as many of the batch's points (clusters)
+            n_fresh = n_batch - idle_counted // (1 if fast_slow is None else fast_slow.group) if master else n_batch
             if not boosting:
                 print_master(
                     f"Selecting {n_batch} new samples from surrogate chain"
                     + (f" (acquisition.n_append {cfg.acquisition.n_append} + {iteration} x n_append_step "
                        f"{cfg.acquisition.n_append_step})" if cfg.acquisition.n_append_step else "")
+                    + (f", {n_batch - n_fresh} of them the extras of network {iteration - 1} above: {n_fresh} drawn now"
+                       if master and n_fresh < n_batch else "")
                 )
 
             if master and not boosting:
@@ -1796,35 +1984,59 @@ def run_client(args):
                     dataset=dataset,
                     chain=chain,
                     logposts=logposts,
-                    n_append=n_batch,
+                    n_append=max(0, n_fresh),
                     mcmc_temperature=cfg.sampling.temperature,
                     pool_factor=cfg.acquisition.pool_factor,
+                    **({} if not idle_extra else dict(
+                        extra=idle_extra,
+                        extra_rng=np.random.default_rng(
+                            None if cfg.seed is None else cfg.seed + 179424691 * (iteration + 1)))),
+                    **({} if n_fresh >= n_batch else dict(pool_append=n_batch)),
                 )
                 cluster_report = outer_report = None
-                if fast_slow is not None and len(new_samples):
+                extra_points = acq_metrics.pop("extra", None)
+                extra_seconds = 0.0
+                if fast_slow is not None and (len(new_samples) or (extra_points is not None and len(extra_points))):
                     # Each selected point becomes the first member of a cluster with its slow
                     # coordinates; the others come from the network's tempered distribution there.
                     from dataset.fast_slow import describe as describe_clusters
                     from dataset.fast_slow import draw_clusters, reference_from_chain
-
-                    cluster_rng = np.random.default_rng(
-                        None if cfg.seed is None else cfg.seed + 32452843 * (iteration + 1))
 
                     def tempered_density(points):
                         return (surrogate.logpost(tf.constant(points, dtype=tf.float32)).numpy()
                                 * inverse_sampling_temperature)
 
                     states = chain[-max(1, len(chain) // 2):]
-                    if outer_index is not None:
-                        # acquisition.fast_slow.outer: first the cosmologies at each point's outer coordinates
-                        new_samples, outer_report = draw_clusters(
-                            tempered_density, new_samples, reference_from_chain(states, outer_index, cluster_rng),
-                            prior_lower, prior_upper, fast_slow.outer.k, fast_slow.steps, cluster_rng)
-                        print_master("   outer block: " + describe_clusters(outer_report, fast_slow.outer.cost_ratio))
-                    new_samples, cluster_report = draw_clusters(
-                        tempered_density, new_samples, reference_from_chain(states, slow_index, cluster_rng),
-                        prior_lower, prior_upper, fast_slow.k, fast_slow.steps, cluster_rng)
-                    print_master("   " + describe_clusters(cluster_report, fast_slow.cost_ratio))
+
+                    def clustered(points, rng):
+                        """The clusters of `points`: with acquisition.fast_slow.outer first the cosmologies at each
+                        point's outer coordinates, then every cosmology a cluster of k. Returns (points, the
+                        clusters' report, the outer block's report or None)."""
+                        outer = None
+                        if outer_index is not None:
+                            points, outer = draw_clusters(
+                                tempered_density, points, reference_from_chain(states, outer_index, rng),
+                                prior_lower, prior_upper, fast_slow.outer.k, fast_slow.steps, rng)
+                        points, inner = draw_clusters(
+                            tempered_density, points, reference_from_chain(states, slow_index, rng),
+                            prior_lower, prior_upper, fast_slow.k, fast_slow.steps, rng)
+                        return points, inner, outer
+
+                    if len(new_samples):
+                        new_samples, cluster_report, outer_report = clustered(new_samples, np.random.default_rng(
+                            None if cfg.seed is None else cfg.seed + 32452843 * (iteration + 1)))
+                        if outer_report is not None:
+                            print_master("   outer block: "
+                                         + describe_clusters(outer_report, fast_slow.outer.cost_ratio))
+                        print_master("   " + describe_clusters(cluster_report, fast_slow.cost_ratio))
+                    if extra_points is not None and len(extra_points):
+                        # acquisition.idle_points: the extras as clusters too, with a generator of their own
+                        extra_started = time.monotonic()
+                        extra_points, _, _ = clustered(extra_points, np.random.default_rng(
+                            None if cfg.seed is None else cfg.seed + 49979687 * (iteration + 1)))
+                        extra_seconds = time.monotonic() - extra_started
+                if extra_points is not None:
+                    idle_extras = (extra_points, 1 if fast_slow is None else fast_slow.group, extra_seconds, False)
 
                 # The sampler output is no longer needed after acquisition; release it
                 # before likelihood evaluations. chain/logposts are views into the
@@ -1853,10 +2065,10 @@ def run_client(args):
                         f"{acq_metrics['pool_size_requested']} and a reference sample: the pool "
                         f"was made {acq_metrics['pool_size']}"
                     )
-                if len(new_samples) < n_batch:
+                if len(new_samples) < n_fresh:
                     print_master(
                         f"Warning: selected only {len(new_samples)}/"
-                        f"{n_batch} requested acquisition samples"
+                        f"{n_fresh} requested acquisition samples"
                     )
             elif not boosting:
                 new_samples = None
@@ -1867,6 +2079,19 @@ def run_client(args):
             # acquisition.fast_slow: every rank keeps a cluster's members together (a boost's only with boost_k)
             new_inputs, new_targets, new_derived = evaluate_true(
                 likelihood, new_samples, group=boost_group if boosting else 1 if fast_slow is None else fast_slow.group)
+            # acquisition.idle_points, every rank: hand out this batch's extras for the next gap, their whole clusters
+            # shuffled (idle_points.shuffled)
+            idle_handed = None
+            drawn = None
+            if idle_ranks:
+                drawn = idle_extras if master else None
+                idle_handed = idle_points.hand_out(
+                    None if drawn is None else idle_points.shuffled(drawn[0], drawn[1], np.random.default_rng(
+                        None if cfg.seed is None else cfg.seed + 86028121 * (iteration + 1))),
+                    1 if drawn is None else drawn[1], f"idle/it{iteration}",
+                    _evaluator(likelihood), getattr(likelihood, "_client_calls", None),
+                    boost=drawn is not None and drawn[3])
+                idle_extras = None
 
             # The network chose these points and had not seen them: its error there is a
             # test of this iteration's network that the loop gets for nothing.
@@ -1876,8 +2101,18 @@ def run_client(args):
             if master and boosting:
                 from dataset.boost import finish_boost
 
-                held_out = finish_boost(run.run_dir / "boost", iteration, likelihood.param_names, boost_draw,
-                                        new_inputs, new_targets, log=print_master, ignore=not_evaluated).get("error")
+                # acquisition.idle_points: the report on the fresh points now, and once more with the boost's own
+                # extras when they come back from the next gap (complete_boost_report)
+                if len(new_targets):
+                    held_out = finish_boost(run.run_dir / "boost", iteration, likelihood.param_names, boost_draw,
+                                            new_inputs, new_targets, log=print_master,
+                                            ignore=not_evaluated).get("error")
+                else:
+                    print_master(f"   the extras of network {iteration - 1} took the place of every point of this "
+                                 "boost: its report follows with its own extras, at the next batch")
+                if idle_ranks and idle_handed and drawn is not None and drawn[3]:
+                    idle_pending = dict(iteration=iteration, draw=boost_draw, inputs=new_inputs, targets=new_targets,
+                                        extra=boost_extra)
                 if boost_draw.get("clusters") is not None:
                     from dataset.fast_slow import cost as cluster_cost
 
@@ -1897,10 +2132,17 @@ def run_client(args):
                         + ("" if record["cost"] is None else
                            f", the cost of {record['cost']:.0f} full ones at a cost ratio of {fast_slow.cost_ratio:g}"
                            + ("" if outer_k == 1 else f" (outer {fast_slow.outer.cost_ratio:g})")))
-            elif master and len(new_targets):
+            elif master and (len(new_targets) or idle_counted):
                 from utils.held_out import describe, held_out_error
 
-                predicted = np.asarray(surrogate.network(np.asarray(new_inputs, dtype=np.float32)))
+                # acquisition.idle_points: the counted extras of network iteration - 1 are points this network had not
+                # seen either; the hand-over is decided on its error at both (docs/idle_points.md)
+                group = 1 if fast_slow is None else fast_slow.group
+                n_new = len(new_targets)
+                test_inputs = np.concatenate([np.asarray(new_inputs, np.float32).reshape(-1, likelihood.ndim),
+                                              idle_inputs])
+                test_targets = np.concatenate([np.asarray(new_targets, float).ravel(), idle_targets])
+                predicted = np.asarray(surrogate.network(test_inputs))
                 if (tail is None and cfg.training.target_tail is not None
                         and not (boost_start is not None and iteration > boost_start)):
                     # a network loaded, not trained, in this start: its training's best was the training set's
@@ -1914,37 +2156,47 @@ def run_client(args):
                     predicted = expand(predicted, *tail)
                 # convergence.refused_floor: a finite value at or below the refused value is left out like a refused one
                 floor = not_evaluated if cfg.convergence.refused_floor else None
-                if fast_slow is None or cluster_report is None:
-                    held_out = held_out_error(predicted, new_targets, ignore=not_evaluated, floor=floor)
+                # With acquisition.fast_slow the error that the convergence reads is the one at the clusters' first
+                # points, which the density filter chose, the population it has always been taken over; the other
+                # members are reported beside it. With acquisition.fast_slow.outer the first points are those of the
+                # clusters of clusters; the first points of their other cosmologies are reported on a line of their
+                # own. The counted extras are whole clusters of as many points, drawn as the batch's are.
+                first = np.concatenate([np.arange(n_new) % group == 0,
+                                        np.arange(len(test_targets) - n_new) % group == 0])
+                fresh = np.arange(len(test_targets)) < n_new
+
+                def error_at(rows):
+                    return held_out_error(predicted[rows], test_targets[rows], ignore=not_evaluated, floor=floor)
+
+                held_out = error_at(first)
+                where = " (the clusters' first points)" if group > 1 else ""
+                if n_new:
+                    own = error_at(first & fresh) if idle_counted else held_out
                     print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus "
-                                 "truth " + describe(held_out))
-                else:
-                    # The error that the convergence reads is the one at the points the density filter chose,
-                    # the population it has always been taken over; the other members are reported beside it.
-                    # With acquisition.fast_slow.outer the first points are those of the clusters of clusters;
-                    # the first points of their other cosmologies are reported on a line of their own.
-                    index = np.arange(len(new_targets))
-                    first = index % fast_slow.group == 0
-                    cosmologies = (index % fast_slow.k == 0) & ~first
-                    others = ~first & ~cosmologies
-                    held_out = held_out_error(predicted[first], new_targets[first], ignore=not_evaluated, floor=floor)
-                    at_others = held_out_error(predicted[others], new_targets[others], ignore=not_evaluated, floor=floor)
-                    print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus "
-                                 "truth " + describe(held_out) + " (the clusters' first points)")
+                                 "truth " + describe(own) + where)
+                if idle_counted:
+                    print_master(f"   at the extras of network {iteration - 1}, which it had not seen either: "
+                                 + describe(error_at(first & ~fresh)) + where)
+                    if n_new:
+                        print_master("   at both, the error the hand-over is decided on: " + describe(held_out))
+                if fast_slow is not None and cluster_report is not None:
+                    index = np.arange(len(test_targets))
+                    cosmologies = fresh & (index % fast_slow.k == 0) & ~first
                     at_cosmologies = None
                     if outer_report is not None:
-                        at_cosmologies = held_out_error(predicted[cosmologies], new_targets[cosmologies],
-                                                        ignore=not_evaluated, floor=floor)
+                        at_cosmologies = error_at(cosmologies)
                         print_master("      at the other cosmologies' first points (outer block): "
                                      + describe(at_cosmologies))
+                    at_others = error_at(fresh & ~first & ~cosmologies)
                     print_master("      at the clusters' other members: " + describe(at_others))
                     from dataset.fast_slow import cost as cluster_cost
 
                     outer_k = fast_slow.group // fast_slow.k
                     record = dict(iteration=iteration, slow=[likelihood.param_names[i] for i in slow_index],
-                                  **cluster_report, held_out_first=held_out, held_out_others=at_others,
+                                  **cluster_report, held_out_first=own, held_out_others=at_others,
+                                  **({} if not idle_counted else {"held_out_with_extras": held_out}),
                                   cost_ratio=fast_slow.cost_ratio,
-                                  cost=cluster_cost(len(new_targets), fast_slow.k, fast_slow.cost_ratio, outer_k,
+                                  cost=cluster_cost(n_new, fast_slow.k, fast_slow.cost_ratio, outer_k,
                                                     None if outer_k == 1 else fast_slow.outer.cost_ratio),
                                   **({} if outer_report is None else
                                      dict(outer=dict(slow=[likelihood.param_names[i] for i in outer_index],
@@ -1970,6 +2222,9 @@ def run_client(args):
                 print_master(
                     f"Added {n_new_inputs} new training samples in {acquisition_elapsed_time:.2f}s for a total of {len(dataset.inputs)} samples"
                 )
+                if idle_record is not None:
+                    record_idle_points(idle_record, run.run_dir / "idle_points", iteration, idle_added,
+                                       handed_out=idle_handed, drawing_seconds=None if drawn is None else drawn[2])
                 metrics_tracker.add_acquisition_metrics(
                     iteration=iteration,
                     n_evaluated=n_attempted,
@@ -1977,6 +2232,8 @@ def run_client(args):
                     acquisition_time=acquisition_elapsed_time,
                     dataset_size=len(dataset.inputs),
                     held_out=held_out,
+                    idle_evaluated=None if idle_record is None else int(idle_record["evaluated"]),
+                    idle_added=None if idle_record is None else int(idle_added),
                 )
                 metrics_tracker.save_all_metrics()
 
@@ -2042,6 +2299,19 @@ def run_client(args):
     # Park them on a sleeping wait instead; the master arrives here only once it is
     # genuinely finished.
     bcast_idle(True)
+    if idle_ranks:
+        # acquisition.idle_points: the extras still out when the loop ended join no training set; their calls are in
+        # the journal. Those of the last boost, evaluated while the final network trained, complete its report.
+        left = idle_points.collect()
+        if master and idle_pending is not None and left[2]["boost"]:
+            report = complete_boost_report(idle_pending, left, likelihood, run.run_dir / "boost",
+                                           getattr(likelihood, "refused_value", None))
+            if report is not None:
+                store_held_out(metrics_tracker, idle_pending["iteration"], report.get("error"))
+                metrics_tracker.save_all_metrics()
+        if master and left[2]["evaluated"]:
+            print_master(f"acquisition.idle_points: {left[2]['evaluated']} extras evaluated after the last batch are "
+                         "not added to the training set (their calls are in the journal)")
     if master:
         from run.objective_calls import summarize
         summarize(run.run_dir)

@@ -40,6 +40,11 @@ class AcquisitionMetrics:
     held_out_bias: float | None = None
     held_out_sd: float | None = None
     held_out_largest: float | None = None
+    # acquisition.idle_points (docs/idle_points.md): the extras of the network before evaluated in the gap before this
+    # acquisition, and how many of them joined the training set in place of points of its batch. n_evaluated and
+    # n_added count the batch's own points only; dataset_size counts both. None without the setting.
+    idle_evaluated: int | None = None
+    idle_added: int | None = None
 
     def __post_init__(self):
         self.acceptance_rate = (
@@ -133,6 +138,8 @@ class MetricsTracker:
         acquisition_time: float,
         dataset_size: int,
         held_out: dict | None = None,
+        idle_evaluated: int | None = None,
+        idle_added: int | None = None,
     ) -> None:
         held_out = held_out or {}
         self._store_metric(
@@ -148,6 +155,8 @@ class MetricsTracker:
                 held_out_bias=held_out.get("bias"),
                 held_out_sd=held_out.get("sd"),
                 held_out_largest=held_out.get("largest"),
+                idle_evaluated=idle_evaluated,
+                idle_added=idle_added,
             ),
         )
 
@@ -330,6 +339,13 @@ class MetricsTracker:
             for row, m in zip(rows, metrics):
                 row += ["-" if value is None else f"{value:.3g}" for value in (m.held_out_rms, m.held_out_sd)]
             rows[-1] += ["-", "-"]
+
+        # acquisition.idle_points: the extras that joined the training set beside the batch's own points.
+        if any(m.idle_added is not None for m in metrics):
+            headers += ["extras added"]
+            for row, m in zip(rows, metrics):
+                row.append("-" if m.idle_added is None else m.idle_added)
+            rows[-1].append(sum(m.idle_added or 0 for m in metrics))
 
         self._write_table(
             f=f,

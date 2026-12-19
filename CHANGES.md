@@ -48,6 +48,17 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   with `outer.boost_k` and `outer.design_k` in the boosts and the design. Made for CLASS++'s neutrino density
   matrices after a low reheating, which depend on the reheating temperature alone and cost about ten times the rest
   of a cosmology. Not yet measured on a real run ([guide](docs/fast_slow.md), "A block slower still").
+- **Points for the idle ranks.** `acquisition.idle_points`, opt-in (19 December 2026), in the boosts only and for runs
+  with `training.members` 1: beside every boost but the first, more points are drawn from the same network (through
+  the boost's density filter where it has one), and the ranks off rank 0's socket evaluate them whenever they wait for
+  rank 0 (`keep_cores: socket`, ranks bound with `mpirun --map-by core --bind-to socket`, `MPI_LAUNCHER` of
+  `hpc/submit_client.sh`). At the next boost those evaluated take the place of as many of its own points, up to
+  `share` of it, before it is drawn: every network has as many points as without the setting, at most one network
+  older. A boost's report stands on its own draws and is completed with its extras at the next batch; `metrics.json`
+  counts the extras apart (`idle_evaluated`, `idle_added`). Branched at the hand-over of the standard runs, it saved
+  about 6 of 41 minutes per Planck (49 parameters) boost network, 6 to 7% of a whole run, and 2 to 3% in SINU, at
+  the same accuracy at the first boosts. No extras beside the tempered batches, where the posterior still moves and
+  the hand-over is decided on the network's own picks (Steen, 19 December 2026) ([guide](docs/idle_points.md)).
 - **Speed and memory.** Batched selection, a preallocated chain buffer, `sampling.thin`, MPI workers that
   sleep while rank 0 trains, and the `chunked` schedule (`CLIENT_MPI_SCHEDULE`).
 - **Reproducibility.** A top-level `seed`, for all but the AIES proposals, which run under XLA.

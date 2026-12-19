@@ -16,7 +16,8 @@ jobs:
     if: github.repository == 'AarhusCosmology/client'
     # The organisation's own runners, as CLASS++ uses: no GitHub-hosted minutes.
     runs-on: [self-hosted, linux, heavy]
-    timeout-minutes: 40
+    # 19 December 2026: 37.6 minutes on features (3efb01e), 41-42 with the idle-points smoke's eight parts (#56).
+    timeout-minutes: 60
     env:
       OMP_NUM_THREADS: '1'
       OPENBLAS_NUM_THREADS: '1'

@@ -20,6 +20,7 @@ directly on GitHub.
 | Train on true evaluations of posterior samples | [Boosts, errors and no-mode fallback](boost.md) |
 | Select density-deficit posterior points | [Density-filtered boosts](posterior_density_boost.md) |
 | Reuse the theory code between true evaluations | [Fast/slow clusters](fast_slow.md) |
+| Evaluate points on the ranks that wait while rank 0 trains | [Points for the idle ranks](idle_points.md) |
 | Identify modes by measured mixing | [Mode analysis](boost_modes_mixing.md) |
 | Sample the boost's modes with HMC on the network (opt-in prototype) | [HMC for the modes' chains](boost_hmc.md) |
 | Use a quadratic background and a known-mode region | [Background and region](boost_background_region.md) |

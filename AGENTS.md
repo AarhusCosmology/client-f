@@ -77,6 +77,47 @@ coordinates, so that most true evaluations reuse the theory code's last result; 
   function, at a fixed design. Do not quote them as true values of a real likelihood, or as a result of the loop.
   The results of the loop on real likelihoods are the two tables of "On real likelihoods": one run each.
 
+## Before changing `utils/idle_points.py` or the idle wait
+
+`acquisition.idle_points`, opt-in: extras drawn beside every batch, evaluated by the ranks off rank 0's socket while
+they wait for rank 0, in place of as many points of the next batch; read [docs/idle_points.md](docs/idle_points.md).
+Keep these:
+
+* Without the key the loop is exactly as it was, under MPI too: no extras are drawn, `select_points` and `draw_boost`
+  are called as before, and `_idle_wait_for_master` sleeps (`_IDLE_WORK` is None). `tests/mpi_idle_points_smoke.py`
+  runs the loop without it and finds no record and no `idle/` stage.
+* Every batch and boost holds the points it would hold without the key: the extras collected at its start take the
+  place of as many of its own (whole clusters, at most `share` of it, only those drawn beside a batch of its kind),
+  and it draws the rest. Never add extras on top of a batch: rank 0's work grows with the training set (the test of
+  15 December). The smoke test checks the batch's calls plus the counted extras against the batch.
+* Every rank collects (`idle_points.collect`) at the start of an acquisition, before the batch is drawn, so that the
+  batch's density filter sees the counted extras, and once more after the loop's last wait; it hands out
+  (`hand_out`) after the batch is evaluated. `collect` starts with `bcast_idle`, so the ranks go on with their extras
+  until rank 0 is there. Their calls are journalled under `idle/itN`, N the network that drew them.
+* With nothing collected the batch is the one it would be without the key: the extras come after it, from
+  generators of their own (`extra_rng`, `extra_seed`), and a smaller batch is drawn from the pool of a whole one
+  (`select_points(pool_append=)`). `tests/test_idle_points.py` compares them point for point.
+* The extras are evaluated only in `_idle_wait_for_master`, one between two looks for rank 0's message, so a
+  broadcast waits at most for the point in hand. Never in a blocking collective, and never on rank 0's socket
+  (`keep_cores: socket`, the default, which needs ranks bound to sockets: `setup` raises on every rank otherwise) or
+  among the first `keep_cores` ranks of its node.
+* A cluster of `acquisition.fast_slow` stays whole on one rank, its members in order (`_split` with the group), as
+  in a batch; the hand-out shuffles whole clusters (`shuffled`), and a cluster the collection cut off counts for
+  nothing (`whole_clusters`). The group is the batch's: `fast_slow.group` in the tempered phase and `boost_group`
+  in the boosts, clusters of clusters with `acquisition.fast_slow.outer`, whose extras are clustered as the batch's
+  are (outer block first); the smoke test counts the toy's stage of the outer parameter once per extra cluster of
+  clusters.
+* An extra that raises is left out and reported, never raised: it is optional, and a raise there would strand the
+  other ranks outside the collective rank 0 is in.
+* A boost's report (`finish_boost`) stands on the boost's own draws: its fresh points at the boost, and once more,
+  complete, with its own extras when they come back (`complete_boost_report`, at the next batch or after the loop).
+  Never on another network's draws: its corrected weights and ln Z are means over its own posterior.
+* Not with `training.members` above 1 (`Config.from_dict` refuses it): the members train on the same ranks in the
+  same gap.
+* `acquisition.audit.search_ranks` hands its shares to ranks 1, 2, ... in order; one off rank 0's socket may be in
+  the middle of an extra, and the search waits for it. Not refused (slower, not wrong): docs/idle_points.md says to
+  keep `search_ranks` within rank 0's socket.
+
 ## Before changing `dataset/peak_samples.py`
 
 The injected points (`prior.n_inject`, `acquisition.n_inject`) and their window

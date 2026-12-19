@@ -533,6 +533,11 @@ acquisition:
                            # clusters; boost_k and design_k do the same to the boosts and the
                            # design; outer: {slow: [...], k: 8} makes each cluster outer.k
                            # cosmologies that share a slower block (docs/fast_slow.md)
+  # idle_points: {}        # Opt-in, in the boosts only, not with training.members above 1: the ranks
+                           # off rank 0's socket evaluate extra points of the same network while rank 0
+                           # trains and samples, which take the place of as many of the next boost's
+                           # (share 1.0; keep_cores socket needs mpirun --map-by core --bind-to socket,
+                           # MPI_LAUNCHER of hpc/submit_client.sh); docs/idle_points.md
   # boost: {n: 1000, start_iteration: 15}   # Opt-in: from that iteration on, the new points are n
                            # posterior samples of the network (T = 1), the same number from every
                            # mode, in place of the tempered batch (docs/boost.md). Further keys and

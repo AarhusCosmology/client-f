@@ -56,3 +56,8 @@ print('mpi_audit_search_smoke.py: passed',flush=True)
 clusters=subprocess.run([sys.executable,str(root/'tests'/'mpi_fast_slow_smoke.py')],cwd=root,timeout=900)
 if clusters.returncode:raise SystemExit(f'mpi_fast_slow_smoke.py: unexpected exit {clusters.returncode}')
 print('mpi_fast_slow_smoke.py: passed',flush=True)
+# acquisition.idle_points: the exchange of extras on four ranks, and the loop with and without the setting on three.
+# Starts mpiexec itself.
+idle=subprocess.run([sys.executable,str(root/'tests'/'mpi_idle_points_smoke.py')],cwd=root,timeout=900)
+if idle.returncode:raise SystemExit(f'mpi_idle_points_smoke.py: unexpected exit {idle.returncode}')
+print('mpi_idle_points_smoke.py: passed',flush=True)
