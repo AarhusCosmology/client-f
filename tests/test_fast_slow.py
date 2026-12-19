@@ -9,7 +9,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config.config import AcquisitionConfig, FastSlowConfig  # noqa: E402
-from dataset.fast_slow import cluster_design, cost, draw_clusters, reference_from_chain, slow_indices  # noqa: E402
+from dataset.fast_slow import (cluster_design, cost, draw_clusters, outer_indices, reference_from_chain,  # noqa: E402
+                                slow_indices)
 from utils.mpi_utils import _split  # noqa: E402
 
 BASE = dict(n_append=10, n_neighbors=5, target_temperature=7.0, pool_factor=4)
@@ -275,6 +276,139 @@ class BoostClusters(unittest.TestCase):
                                   log=lambda *_: None)
             self.assertLess(report["error"]["sd"], 1e-2)
             self.assertTrue((Path(directory) / "boost_it_3.csv").exists())
+
+
+class OuterBlock(unittest.TestCase):
+    """acquisition.fast_slow.outer: clusters of clusters that share a block slower than the slow parameters."""
+
+    SETTING = dict(k=4, slow=["T", "a", "b"], boost_k=4, design_k=4,
+                   outer=dict(slow=["T"], k=8, boost_k=2, design_k=3, cost_ratio=0.1))
+
+    def test_absent_is_off(self):
+        got = FastSlowConfig.from_dict(dict(k=4, boost_k=2, design_k=4))
+        self.assertIsNone(got.outer)
+        self.assertEqual((got.group, got.boost_group, got.design_group), (4, 2, 4))
+        self.assertEqual(FastSlowConfig.from_dict(dict(k=4)).boost_group, 1)
+        self.assertEqual(FastSlowConfig.from_dict(dict(k=4)).design_group, 1)
+
+    def test_values_and_groups(self):
+        got = FastSlowConfig.from_dict(self.SETTING)
+        self.assertEqual((got.outer.slow, got.outer.k, got.outer.boost_k, got.outer.design_k, got.outer.cost_ratio),
+                         (("T",), 8, 2, 3, 0.1))
+        self.assertEqual((got.group, got.boost_group, got.design_group), (32, 8, 12))
+        # without its own sizes in the boosts and the design those keep fast_slow's clusters
+        got = FastSlowConfig.from_dict(dict(k=4, boost_k=4, design_k=4, outer=dict(slow=["T"], k=8)))
+        self.assertEqual((got.group, got.boost_group, got.design_group), (32, 4, 4))
+        got = AcquisitionConfig.from_dict(dict(BASE, fast_slow=self.SETTING)).fast_slow
+        self.assertEqual(got.outer.k, 8)
+
+    def test_refusals(self):
+        outer = dict(slow=["T"], k=8)
+        for bad in (dict(k=4, outer=dict(slow=["T"])), dict(k=4, outer=dict(k=8)), dict(k=4, outer=dict(slow=[], k=8)),
+                    dict(k=4, outer=dict(slow="T", k=8)), dict(k=4, outer=dict(slow=["T", "T"], k=8)),
+                    dict(k=4, outer=dict(slow=["T"], k=1)), dict(k=4, outer=dict(slow=["T"], k=8, cost_ratio=2)),
+                    dict(k=4, outer=dict(outer, members=2)), dict(k=4, outer=None),
+                    dict(k=4, outer=dict(outer, boost_k=2)),               # needs fast_slow.boost_k
+                    dict(k=4, outer=dict(outer, design_k=2)),              # needs fast_slow.design_k
+                    dict(k=4, slow=["a", "b"], outer=outer),               # T is not slow
+                    dict(k=4, slow=["T"], outer=outer)):                   # nothing slow left for a cosmology
+            with self.assertRaises(ValueError, msg=bad):
+                FastSlowConfig.from_dict(bad)
+
+    def test_outer_indices(self):
+        names = ["a", "T", "n1", "b", "n2"]
+        np.testing.assert_array_equal(outer_indices(names, ["T"], [0, 1, 3]), [1])
+        for bad, slow in ((["c"], [0, 1, 3]), (["n1"], [0, 1, 3]), (["T", "a", "b"], [0, 1, 3])):
+            with self.assertRaises(ValueError, msg=bad):
+                outer_indices(names, bad, slow)
+
+    def test_cost(self):
+        self.assertAlmostEqual(cost(4132 * 8, 8, 0.03), 4132 * 1.21)      # as without the block
+        # 100 clusters of 4 cosmologies of 8 points: one full evaluation, three at 0.1, 28 at 0.01
+        self.assertAlmostEqual(cost(3200, 8, 0.01, 4, 0.1), 100 * (1 + 0.3 + 0.28))
+        self.assertIsNone(cost(3200, 8, None))
+        self.assertIsNone(cost(3200, 8, 0.01, 4, None))
+        self.assertAlmostEqual(cost(800, 8, 0.03, 1, None), 100 * 1.21)        # no outer block: its ratio is not needed
+
+    def test_nested_clusters_share_their_blocks(self):
+        # the tempered batch's two draws (client.py): the outer block first, then the slow parameters
+        covariance, precision, slow, fast, regression, conditional = gaussian(8, 3, seed=4)
+        outer, k_outer, k, count, T = np.array([0]), 3, 4, 500, 7.0
+        rng = np.random.default_rng(2)
+        seeds = rng.multivariate_normal(np.zeros(8), T * covariance, size=count)
+        chain = rng.multivariate_normal(np.zeros(8), T * covariance, size=20000)
+        box = 1e3 * np.ones(8)
+
+        def density(x):
+            return -0.5 * np.einsum("ij,jk,ik->i", x, precision, x) / T
+
+        cosmologies, outer_report = draw_clusters(density, seeds, reference_from_chain(chain, outer), -box, box,
+                                                  k_outer, 40, rng)
+        points, report = draw_clusters(density, cosmologies, reference_from_chain(chain, slow), -box, box, k, 40, rng)
+        self.assertEqual((outer_report["clusters"], report["clusters"]), (count, count * k_outer))
+        points = points.reshape(count, k_outer, k, 8)
+        np.testing.assert_array_equal(points[:, 0, 0], seeds)                       # the chosen points come first
+        for i in range(k_outer):
+            for j in range(k):                                                      # the outer coordinate, bit for bit
+                self.assertTrue(np.array_equal(points[:, i, j][:, outer], seeds[:, outer]))
+                self.assertTrue(np.array_equal(points[:, i, j][:, slow], points[:, i, 0][:, slow]))
+        # the other cosmologies moved in the slow parameters outside the block, and their members in the fast ones
+        self.assertTrue(np.all(np.ptp(points[:, :, 0, 1:3], axis=1) > 0))
+        self.assertTrue(np.all(np.ptp(points[:, :, :, 3:], axis=2) > 0))
+        # a cosmology after the first follows the network's distribution at the outer coordinate (here a Gaussian)
+        rest = np.arange(1, 8)
+        b = np.linalg.solve(covariance[np.ix_(outer, outer)], covariance[np.ix_(outer, rest)]).T
+        c = covariance[np.ix_(rest, rest)] - b @ covariance[np.ix_(outer, rest)]
+        residual = points[:, -1, 0, 1:] - seeds[:, outer] @ b.T
+        np.testing.assert_allclose(np.cov(residual, rowvar=False), T * c, atol=0.15 * T * np.abs(c).max())
+        # one rank evaluates a cluster of clusters whole
+        flat = np.arange(float(count * k_outer * k))[:, None]
+        for part in _split(flat, 7, k_outer * k):
+            if len(part):
+                self.assertEqual(int(part[0, 0]) % (k_outer * k), 0)
+
+    def test_nested_design_is_stratified_in_every_block(self):
+        from scipy.stats import qmc
+
+        n, k, k_outer, slow, outer = 240, 4, 3, [0, 3], [3]
+        design = qmc.LatinHypercube(5, seed=1).random(n)
+        cosmologies = cluster_design(qmc.LatinHypercube(5, seed=2).random(n // k), outer, k_outer,
+                                     cosmologies=qmc.LatinHypercube(5, seed=3).random(n // (k * k_outer)))
+        got = cluster_design(design, slow, k, cosmologies=cosmologies)
+        for column in (1, 2, 4):                      # fast: one point in each of the n strata
+            np.testing.assert_array_equal(np.sort(np.floor(got[:, column] * n)), np.arange(n))
+        # slow, outside the block: k points in each of the n / k strata
+        np.testing.assert_array_equal(np.bincount(np.floor(got[:, 0] * (n // k)).astype(int)), np.full(n // k, k))
+        # the block: k * k_outer points in each of its n / (k * k_outer) strata, consecutive
+        groups = n // (k * k_outer)
+        np.testing.assert_array_equal(np.bincount(np.floor(got[:, 3] * groups).astype(int)), np.full(groups, k * k_outer))
+        np.testing.assert_array_equal(np.ptp(got[:, 3].reshape(groups, k * k_outer), axis=1), 0)
+        np.testing.assert_array_equal(got[:, slow].reshape(n // k, k, 2).std(axis=1), 0)
+        self.assertGreater(len(np.unique(got[:, 0])), groups)                   # several cosmologies per value
+
+    def test_boost_clusters_of_clusters(self):
+        import test_boost as tb
+        from config.config import BoostConfig
+        from dataset.boost import draw_boost
+
+        config = BoostConfig.from_dict(dict(n=96, start_iteration=0, **tb.SETTINGS))
+        lines = []
+        points, draw = draw_boost(tb.two_peaks(), tb.LOWER, tb.UPPER, tb.tempered(), 7.0, config, seed=1,
+                                  log=lines.append,
+                                  clusters=dict(k=4, slow=np.array([0, 1]), steps=40,
+                                                outer=dict(k=3, slow=np.array([0]))))
+        self.assertEqual(len(points), 96)                             # 8 posterior points x 3 cosmologies x 4
+        groups = points.reshape(-1, 12, tb.NDIM)
+        np.testing.assert_array_equal(groups[:, :, 0], np.repeat(groups[:, :1, 0], 12, axis=1))
+        cosmologies = points.reshape(-1, 4, tb.NDIM)
+        np.testing.assert_array_equal(cosmologies[:, :, 1], np.repeat(cosmologies[:, :1, 1], 4, axis=1))
+        self.assertTrue(np.all(np.ptp(groups[:, ::4, 1], axis=1) > 0))       # the cosmologies differ in x1
+        np.testing.assert_array_equal(draw["label"].reshape(-1, 12), np.repeat(draw["label"][::12, None], 12, axis=1))
+        self.assertEqual((draw["clusters"]["k"], draw["clusters"]["outer"]["k"]), (4, 3))
+        self.assertEqual(len(draw["clusters"]["outer"]["modes"]), 2)
+        np.testing.assert_allclose(draw["predicted"], np.asarray(tb.two_peaks()(points)), atol=2e-3)
+        self.assertTrue(any("3 cosmologies at its outer coordinates" in line for line in lines))
+        self.assertFalse(draw["evidence_correction_valid"])
 
 
 class SlowParameters(unittest.TestCase):

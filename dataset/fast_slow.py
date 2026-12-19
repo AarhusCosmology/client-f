@@ -16,6 +16,10 @@ coordinates' conditional Gaussian under the mean and covariance of the tempered 
 accepted with probability min(1, [p(x') / q(x')] / [p(x) / q(x)]), p the network's tempered density. The move leaves
 q invariant, so the ratio p / q is all the test needs, and the chain's target is p at the cluster's slow coordinates
 whatever q is: a poor reference costs acceptance, not correctness. A proposal outside the box is rejected.
+
+acquisition.fast_slow.outer nests the clusters: draw_clusters with the outer parameters as the slow ones makes each
+chosen point outer.k cosmologies, and draw_clusters with the slow parameters makes each cosmology k points. A cluster
+of clusters is outer.k * k consecutive rows, all with the first point's outer coordinates, which one rank evaluates.
 """
 from dataclasses import dataclass
 
@@ -53,6 +57,25 @@ def slow_indices(names, slow):
         raise ValueError("acquisition.fast_slow.slow is empty: with no slow parameter there is nothing to reuse")
     if len(index) == len(names):
         raise ValueError("acquisition.fast_slow.slow holds every parameter: with no fast parameter a cluster is one point")
+    return index
+
+
+def outer_indices(names, outer, slow_index):
+    """acquisition.fast_slow.outer: indices of the outer parameters, in the run's parameter order. Each must be a slow
+    parameter (an outer coordinate that a cosmology's members changed would undo the sharing), and some slow
+    parameter must be left out of them (else a cosmology is its own cluster of clusters)."""
+    names = list(names)
+    unknown = [name for name in outer if name not in names]
+    if unknown:
+        raise ValueError(f"acquisition.fast_slow.outer.slow names parameters the run does not sample: {unknown}")
+    index = np.array(sorted({names.index(name) for name in outer}), dtype=int)
+    slow_index = set(np.asarray(slow_index, dtype=int).tolist())
+    fast = [names[i] for i in index if i not in slow_index]
+    if fast:
+        raise ValueError(f"acquisition.fast_slow.outer.slow names parameters that are not slow: {fast}")
+    if set(index.tolist()) == slow_index:
+        raise ValueError("acquisition.fast_slow.outer.slow holds every slow parameter: a cosmology would be its own "
+                         "cluster of clusters")
     return index
 
 
@@ -198,10 +221,15 @@ def cluster_design(samples, slow, k, cosmologies=None):
     return samples
 
 
-def cost(n_points, k, cost_ratio):
-    """Full evaluations a clustered batch of n_points costs when a member costs cost_ratio of a full one."""
-    clusters = n_points / k
-    return clusters * (1.0 + (k - 1) * cost_ratio)
+def cost(n_points, k, cost_ratio, outer_k=1, outer_ratio=0.0):
+    """Full evaluations a clustered batch of n_points costs when a member costs cost_ratio of a full one, or None
+    when a ratio is not known. With acquisition.fast_slow.outer a batch is n_points / (outer_k k) clusters of
+    outer_k cosmologies, a cosmology after the first costing outer_ratio and each of their members cost_ratio."""
+    if cost_ratio is None or (outer_k > 1 and outer_ratio is None):
+        return None
+    clusters = n_points / (k * outer_k)
+    outer = 0.0 if outer_k == 1 else (outer_k - 1) * outer_ratio
+    return clusters * (1.0 + outer + outer_k * (k - 1) * cost_ratio)
 
 
 def describe(report, cost_ratio=None):
@@ -213,6 +241,6 @@ def describe(report, cost_ratio=None):
     if report["unmoved"] > 0:
         line += f"; {100 * report['unmoved']:.1f}% of the members did not move from the one before"
     if cost_ratio is not None:
-        line += (f"; at a cost ratio of {cost_ratio:g} the batch costs "
+        line += (f"; at a cost ratio of {cost_ratio:g} these clusters cost "
                  f"{cost(report['clusters'] * report['k'], report['k'], cost_ratio):.0f} full evaluations")
     return line

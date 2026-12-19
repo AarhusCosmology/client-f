@@ -531,7 +531,8 @@ acquisition:
                            # cluster of k points that share its slow (cosmological) parameters, so that
                            # k - 1 of k true evaluations reuse the theory code; n_append then counts
                            # clusters; boost_k and design_k do the same to the boosts and the
-                           # design (docs/fast_slow.md)
+                           # design; outer: {slow: [...], k: 8} makes each cluster outer.k
+                           # cosmologies that share a slower block (docs/fast_slow.md)
   # boost: {n: 1000, start_iteration: 15}   # Opt-in: from that iteration on, the new points are n
                            # posterior samples of the network (T = 1), the same number from every
                            # mode, in place of the tempered batch (docs/boost.md). Further keys and

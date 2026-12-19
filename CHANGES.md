@@ -43,6 +43,11 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   the runs with clusters in every phase handed over to their boosts earlier in wall time than the runs without,
   and since 13 December 2026 we run cosmological likelihoods with them, without injection and with training
   batch 256 ([guide](docs/fast_slow.md), with the settings).
+- **Clusters of clusters.** `acquisition.fast_slow.outer`, opt-in (18 December 2026): a block of slow parameters that
+  a cluster of `outer.k` cosmologies shares, each cosmology a cluster of `k` as before; in the tempered batches, and
+  with `outer.boost_k` and `outer.design_k` in the boosts and the design. Made for CLASS++'s neutrino density
+  matrices after a low reheating, which depend on the reheating temperature alone and cost about ten times the rest
+  of a cosmology. Not yet measured on a real run ([guide](docs/fast_slow.md), "A block slower still").
 - **Speed and memory.** Batched selection, a preallocated chain buffer, `sampling.thin`, MPI workers that
   sleep while rank 0 trains, and the `chunked` schedule (`CLIENT_MPI_SCHEDULE`).
 - **Reproducibility.** A top-level `seed`, for all but the AIES proposals, which run under XLA.

@@ -92,13 +92,18 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
 
     clusters (acquisition.fast_slow.boost_k; dict with k, slow, steps): the n points are n / k
     drawn as before, each then the first of a cluster of k that share its slow coordinates
-    (dataset/fast_slow.py; the others from exp(predict) at those coordinates, T = 1).
+    (dataset/fast_slow.py; the others from exp(predict) at those coordinates, T = 1). With an
+    entry outer (acquisition.fast_slow.outer.boost_k; dict with k and slow) the n points are
+    n / (outer k * k) drawn points, each first outer k cosmologies at its outer coordinates and
+    then each cosmology a cluster of k: outer k * k consecutive rows share the outer coordinates.
 
     cooled: the audit's cooled walkers and their summits for this network, tempered chain and
     seed, when its chain search has just made them (posterior_modes' `cooled`); None otherwise.
     """
     rng = np.random.default_rng(seed)
-    n = config.n if clusters is None else -(-config.n // clusters["k"])
+    outer = None if clusters is None else clusters.get("outer")
+    group = 1 if clusters is None else int(clusters["k"]) * (1 if outer is None else int(outer["k"]))
+    n = -(-config.n // group)
     modes, info = posterior_modes(
         predict, lower, upper, tempered, temperature, barrier=config.barrier,
         min_share=config.min_share, walkers=config.walkers, cool_steps=config.cool_steps,
@@ -171,7 +176,12 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
     if shares is not None:
         for entry, share in zip(summary, shares):
             entry["share"] = float(share)
-    cluster_reports = None
+    cluster_reports = outer_reports = None
+    if outer is not None:
+        # acquisition.fast_slow.outer.boost_k: first the cosmologies at each posterior point's outer coordinates
+        outer_reports = _cluster(predict, lower, upper, modes, points, predicted, label,
+                                 dict(k=outer["k"], slow=outer["slow"], steps=clusters["steps"]), rng, log,
+                                 what="cosmologies at its outer coordinates")
     if clusters is not None:
         cluster_reports = _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log)
     points = np.concatenate(points).astype(np.float32)
@@ -181,10 +191,12 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
                         selection=selection,
                         # a cluster's members are not independent draws: no unweighted correction from them either
                         evidence_correction_valid=not config.density_filter and clusters is None,
-                        **({} if clusters is None else {"clusters": dict(k=int(clusters["k"]), modes=cluster_reports)}))
+                        **({} if clusters is None else {"clusters": dict(
+                            k=int(clusters["k"]), modes=cluster_reports,
+                            **({} if outer is None else {"outer": dict(k=int(outer["k"]), modes=outer_reports)}))}))
 
 
-def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log):
+def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, rng, log, what="a cluster"):
     """acquisition.fast_slow.boost_k: every drawn point becomes the first of a cluster of k, in place in the
     per-mode lists points, predicted and label. A mode's members come from exp(predict) at their seed's slow
     coordinates, by the chain of dataset/fast_slow.py about the conditional Gaussian of that mode's own samples (of
@@ -217,8 +229,9 @@ def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, r
         predicted[m] = values
         label[m] = np.repeat(label[m], k)
         reports.append(report)
-        log(f"   mode {m + 1}: {len(seeds)} posterior points, each the first of a cluster of {k} "
-            f"(chain of {steps} steps between members: acceptance {report['acceptance']:.2f}, a member against the "
+        log(f"   mode {m + 1}: {len(seeds)} posterior points, each the first of "
+            + (f"a cluster of {k} " if what == "a cluster" else f"{k} {what} ")
+            + f"(chain of {steps} steps between members: acceptance {report['acceptance']:.2f}, a member against the "
             f"one before {report['cosine_next']:+.2f}, against the first {report['cosine_last']:+.2f})")
     return reports
 

@@ -346,6 +346,16 @@ def fast_slow_index(cfg, likelihood):
     return slow_indices(likelihood.param_names, slow_names)
 
 
+def fast_slow_outer_index(cfg, likelihood, slow_index):
+    """acquisition.fast_slow.outer: the indices of the outer parameters, or None without the block (the master's)."""
+    outer = cfg.acquisition.fast_slow.outer
+    if outer is None:
+        return None
+    from dataset.fast_slow import outer_indices
+
+    return outer_indices(likelihood.param_names, outer.slow, slow_index)
+
+
 def build_initial_design(cfg, likelihood, master):
     """The initial design: a Latin hypercube (or whatever prior.sampling_strategy asks).
 
@@ -636,7 +646,7 @@ def run_client(args):
         # acquisition.fast_slow.design_k: the design in clusters that share their slow coordinates
         design_group = 1
         if cfg.acquisition.fast_slow is not None and cfg.acquisition.fast_slow.design_k is not None:
-            design_group = cfg.acquisition.fast_slow.design_k
+            design_group = cfg.acquisition.fast_slow.design_group
             if master:
                 from dataset.fast_slow import cluster_design
 
@@ -645,13 +655,25 @@ def run_client(args):
                 if cfg.prior.n_samples % design_group:
                     raise ValueError(f"acquisition.fast_slow.design_k: prior.n_samples ({cfg.prior.n_samples}) "
                                      f"is not a multiple of {design_group}")
+                design_k = cfg.acquisition.fast_slow.design_k
+                slow_index = fast_slow_index(cfg, likelihood)
                 # the cosmologies are a design of their own, of the same kind: stratified as the points are
-                prior_samples = cluster_design(
-                    prior_samples, fast_slow_index(cfg, likelihood), design_group,
-                    cosmologies=sample_prior(likelihood=likelihood, n_samples=cfg.prior.n_samples // design_group,
-                                             strategy=cfg.prior.sampling_strategy))
+                cosmologies = sample_prior(likelihood=likelihood, n_samples=cfg.prior.n_samples // design_k,
+                                           strategy=cfg.prior.sampling_strategy)
+                outer = cfg.acquisition.fast_slow.outer
+                if outer is not None and outer.design_k is not None:
+                    # acquisition.fast_slow.outer.design_k: the cosmologies in groups that share their outer
+                    # coordinates, from a third design of the same kind
+                    cosmologies = cluster_design(
+                        cosmologies, fast_slow_outer_index(cfg, likelihood, slow_index), outer.design_k,
+                        cosmologies=sample_prior(likelihood=likelihood, n_samples=cfg.prior.n_samples // design_group,
+                                                 strategy=cfg.prior.sampling_strategy))
+                prior_samples = cluster_design(prior_samples, slow_index, design_k, cosmologies=cosmologies)
                 print_master(f"acquisition.fast_slow.design_k: the design's {len(prior_samples)} points are "
-                             f"{len(prior_samples) // design_group} cosmologies, {design_group} points at each")
+                             f"{len(prior_samples) // design_k} cosmologies, {design_k} points at each"
+                             + ("" if design_group == design_k else
+                                f"; outer.design_k: {len(prior_samples) // design_group} values of "
+                                + ", ".join(outer.slow) + f", {design_group // design_k} cosmologies at each"))
 
         if master:
             phases.begin("initial")
@@ -795,24 +817,33 @@ def run_client(args):
     # Opt-in (acquisition.fast_slow): the tempered batches as clusters that share their slow
     # coordinates (dataset/fast_slow.py, docs/fast_slow.md).
     fast_slow = cfg.acquisition.fast_slow
-    slow_index = None
+    slow_index = outer_index = None
     if fast_slow is not None and master:
         slow_index = fast_slow_index(cfg, likelihood)
+        outer_index = fast_slow_outer_index(cfg, likelihood, slow_index)
         print_master(
-            f"acquisition.fast_slow: tempered batches of {cfg.acquisition.n_append} clusters of {fast_slow.k} points "
-            f"({cfg.acquisition.n_append * fast_slow.k} true evaluations)"
+            f"acquisition.fast_slow: tempered batches of {cfg.acquisition.n_append} clusters of {fast_slow.group} points "
+            f"({cfg.acquisition.n_append * fast_slow.group} true evaluations)"
             + (f", {cfg.acquisition.n_append_step} clusters more after every network (acquisition.n_append_step)"
-               if cfg.acquisition.n_append_step else "") + "; a cluster shares "
+               if cfg.acquisition.n_append_step else "")
+            + ("" if outer_index is None else
+               f"; a cluster is {fast_slow.outer.k} cosmologies that share "
+               + ", ".join(likelihood.param_names[i] for i in outer_index)
+               + f" (acquisition.fast_slow.outer), each with {fast_slow.k} points")
+            + ("; a cluster shares " if outer_index is None else "; a cosmology shares ")
             + ", ".join(likelihood.param_names[i] for i in slow_index)
             + (f"; schedule {os.environ.get('CLIENT_MPI_SCHEDULE') or 'static'}: a cluster runs on one rank, "
                "its members one after the other" if get_size() > 1 else ""))
         if fast_slow.boost_k is not None and cfg.acquisition.boost is not None:
             boost_n = cfg.acquisition.boost.n
             print_master(
-                f"acquisition.fast_slow.boost_k: a boost's {boost_n} points are {-(-boost_n // fast_slow.boost_k)} "
-                f"posterior points, each the first of a cluster of {fast_slow.boost_k}")
+                f"acquisition.fast_slow.boost_k: a boost's {boost_n} points are {-(-boost_n // fast_slow.boost_group)} "
+                f"posterior points, each the first of a cluster of {fast_slow.boost_group}"
+                + ("" if fast_slow.boost_group == fast_slow.boost_k else
+                   f" ({fast_slow.outer.boost_k} cosmologies at its outer coordinates, {fast_slow.boost_k} points at "
+                   "each)"))
     # the same on every rank: a boost's points come in groups of this many (1: not clustered)
-    boost_group = 1 if fast_slow is None or fast_slow.boost_k is None else fast_slow.boost_k
+    boost_group = 1 if fast_slow is None else fast_slow.boost_group
     # training.members acts in the boost phase only (training/members.py, trains_members).
     from training.members import trains_members
 
@@ -1738,7 +1769,9 @@ def run_client(args):
                     dataset if master else None,
                     run.run_dir / "boost" if master else None,
                     master,
-                    clusters=(dict(k=boost_group, slow=slow_index, steps=fast_slow.steps)
+                    clusters=(dict(k=fast_slow.boost_k, slow=slow_index, steps=fast_slow.steps,
+                                   **({} if boost_group == fast_slow.boost_k else
+                                      {"outer": dict(k=fast_slow.outer.boost_k, slow=outer_index)}))
                               if master and boost_group > 1 else None),
                     cooled=audit_cooled if master else None,
                 )
@@ -1767,7 +1800,7 @@ def run_client(args):
                     mcmc_temperature=cfg.sampling.temperature,
                     pool_factor=cfg.acquisition.pool_factor,
                 )
-                cluster_report = None
+                cluster_report = outer_report = None
                 if fast_slow is not None and len(new_samples):
                     # Each selected point becomes the first member of a cluster with its slow
                     # coordinates; the others come from the network's tempered distribution there.
@@ -1776,11 +1809,20 @@ def run_client(args):
 
                     cluster_rng = np.random.default_rng(
                         None if cfg.seed is None else cfg.seed + 32452843 * (iteration + 1))
+
+                    def tempered_density(points):
+                        return (surrogate.logpost(tf.constant(points, dtype=tf.float32)).numpy()
+                                * inverse_sampling_temperature)
+
+                    states = chain[-max(1, len(chain) // 2):]
+                    if outer_index is not None:
+                        # acquisition.fast_slow.outer: first the cosmologies at each point's outer coordinates
+                        new_samples, outer_report = draw_clusters(
+                            tempered_density, new_samples, reference_from_chain(states, outer_index, cluster_rng),
+                            prior_lower, prior_upper, fast_slow.outer.k, fast_slow.steps, cluster_rng)
+                        print_master("   outer block: " + describe_clusters(outer_report, fast_slow.outer.cost_ratio))
                     new_samples, cluster_report = draw_clusters(
-                        lambda points: (surrogate.logpost(tf.constant(points, dtype=tf.float32)).numpy()
-                                        * inverse_sampling_temperature),
-                        new_samples,
-                        reference_from_chain(chain[-max(1, len(chain) // 2):], slow_index, cluster_rng),
+                        tempered_density, new_samples, reference_from_chain(states, slow_index, cluster_rng),
                         prior_lower, prior_upper, fast_slow.k, fast_slow.steps, cluster_rng)
                     print_master("   " + describe_clusters(cluster_report, fast_slow.cost_ratio))
 
@@ -1824,7 +1866,7 @@ def run_client(args):
                 phases.begin(f"acquisition_it_{iteration}")
             # acquisition.fast_slow: every rank keeps a cluster's members together (a boost's only with boost_k)
             new_inputs, new_targets, new_derived = evaluate_true(
-                likelihood, new_samples, group=boost_group if boosting else 1 if fast_slow is None else fast_slow.k)
+                likelihood, new_samples, group=boost_group if boosting else 1 if fast_slow is None else fast_slow.group)
 
             # The network chose these points and had not seen them: its error there is a
             # test of this iteration's network that the loop gets for nothing.
@@ -1839,17 +1881,22 @@ def run_client(args):
                 if boost_draw.get("clusters") is not None:
                     from dataset.fast_slow import cost as cluster_cost
 
-                    record = dict(iteration=int(iteration), boost=True, k=boost_group, points=int(len(new_targets)),
+                    outer_k = boost_group // fast_slow.boost_k
+                    record = dict(iteration=int(iteration), boost=True, k=fast_slow.boost_k, points=int(len(new_targets)),
                                   clusters=int(len(new_targets) // boost_group), modes=boost_draw["clusters"]["modes"],
                                   cost_ratio=fast_slow.cost_ratio,
-                                  cost=None if fast_slow.cost_ratio is None else cluster_cost(
-                                      len(new_targets), boost_group, fast_slow.cost_ratio))
+                                  cost=cluster_cost(len(new_targets), fast_slow.boost_k, fast_slow.cost_ratio,
+                                                    outer_k, None if outer_k == 1 else fast_slow.outer.cost_ratio),
+                                  **({} if outer_k == 1 else
+                                     dict(outer_k=outer_k, outer_cost_ratio=fast_slow.outer.cost_ratio,
+                                          outer_modes=boost_draw["clusters"]["outer"]["modes"])))
                     (run.run_dir / "fast_slow").mkdir(exist_ok=True)
                     (run.run_dir / "fast_slow" / f"boost_it_{iteration}.json").write_text(json.dumps(record, indent=1))
                     print_master(
                         f"   boost of {record['clusters']} clusters of {boost_group}: {record['points']} true evaluations"
                         + ("" if record["cost"] is None else
-                           f", the cost of {record['cost']:.0f} full ones at a cost ratio of {fast_slow.cost_ratio:g}"))
+                           f", the cost of {record['cost']:.0f} full ones at a cost ratio of {fast_slow.cost_ratio:g}"
+                           + ("" if outer_k == 1 else f" (outer {fast_slow.outer.cost_ratio:g})")))
             elif master and len(new_targets):
                 from utils.held_out import describe, held_out_error
 
@@ -1874,19 +1921,35 @@ def run_client(args):
                 else:
                     # The error that the convergence reads is the one at the points the density filter chose,
                     # the population it has always been taken over; the other members are reported beside it.
-                    first = np.arange(len(new_targets)) % fast_slow.k == 0
+                    # With acquisition.fast_slow.outer the first points are those of the clusters of clusters;
+                    # the first points of their other cosmologies are reported on a line of their own.
+                    index = np.arange(len(new_targets))
+                    first = index % fast_slow.group == 0
+                    cosmologies = (index % fast_slow.k == 0) & ~first
+                    others = ~first & ~cosmologies
                     held_out = held_out_error(predicted[first], new_targets[first], ignore=not_evaluated, floor=floor)
-                    others = held_out_error(predicted[~first], new_targets[~first], ignore=not_evaluated, floor=floor)
+                    at_others = held_out_error(predicted[others], new_targets[others], ignore=not_evaluated, floor=floor)
                     print_master(f"   network {iteration} at its tempered batch, which it had not seen: network minus "
                                  "truth " + describe(held_out) + " (the clusters' first points)")
-                    print_master("      at the clusters' other members: " + describe(others))
+                    at_cosmologies = None
+                    if outer_report is not None:
+                        at_cosmologies = held_out_error(predicted[cosmologies], new_targets[cosmologies],
+                                                        ignore=not_evaluated, floor=floor)
+                        print_master("      at the other cosmologies' first points (outer block): "
+                                     + describe(at_cosmologies))
+                    print_master("      at the clusters' other members: " + describe(at_others))
                     from dataset.fast_slow import cost as cluster_cost
 
+                    outer_k = fast_slow.group // fast_slow.k
                     record = dict(iteration=iteration, slow=[likelihood.param_names[i] for i in slow_index],
-                                  **cluster_report, held_out_first=held_out, held_out_others=others,
+                                  **cluster_report, held_out_first=held_out, held_out_others=at_others,
                                   cost_ratio=fast_slow.cost_ratio,
-                                  cost=None if fast_slow.cost_ratio is None else cluster_cost(
-                                      len(new_targets), fast_slow.k, fast_slow.cost_ratio))
+                                  cost=cluster_cost(len(new_targets), fast_slow.k, fast_slow.cost_ratio, outer_k,
+                                                    None if outer_k == 1 else fast_slow.outer.cost_ratio),
+                                  **({} if outer_report is None else
+                                     dict(outer=dict(slow=[likelihood.param_names[i] for i in outer_index],
+                                                     **outer_report, cost_ratio=fast_slow.outer.cost_ratio),
+                                          held_out_cosmologies=at_cosmologies)))
                     (run.run_dir / "fast_slow").mkdir(exist_ok=True)
                     (run.run_dir / "fast_slow" / f"batch_it_{iteration}.json").write_text(json.dumps(record, indent=1))
 

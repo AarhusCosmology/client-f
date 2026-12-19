@@ -205,6 +205,59 @@ its last cosmology, which is enough, since a cluster's members are evaluated one
 48 ranks a design of 750 cosmologies x 4 took 637 s where 3000 independent points took 2134 s, and a tempered batch
 of 3000 clusters of 4 took 2194 s, the time of 3000 independent points.
 
+## A block slower still (`outer`)
+
+Opt-in, and not yet measured on a real run (18 December 2026). For a likelihood whose most expensive stage depends
+on a few of the slow parameters only, and keeps its last result: CLASS++'s neutrino density matrices after a low
+reheating depend on the reheating temperature alone (and the neutrino ordering, which a run fixes), cost about 180 s
+on one core of the Grendel cluster where the rest of a cosmology costs 10 to 20 s, and CLASS++ keeps its last three
+solves in the process. With `outer` a cluster becomes a cluster of clusters:
+
+```yaml
+acquisition:
+  n_append: 384             # clusters of clusters: points the density filter chooses
+  fast_slow:
+    k: 4                    # points per cosmology
+    slow: auto
+    boost_k: 4
+    design_k: 4
+    outer:
+      slow: [log10_T_RH]    # each must be one of the slow parameters
+      k: 8                  # cosmologies per value of the outer parameters
+      boost_k: 8            # optional, needs boost_k: the boosts in clusters of clusters too
+      design_k: 8           # optional, needs design_k: the design as well
+      cost_ratio: 0.06      # optional, for the log: a cosmology after the first, in full evaluations
+```
+
+* **A tempered batch.** Each of the `n_append` points the density filter chooses becomes `outer.k` cosmologies
+  with its outer coordinates, bit for bit, and the other coordinates, slow and fast, from the network's tempered
+  distribution there: the chain of "What it does", with the outer parameters as its slow ones. Each cosmology then
+  becomes a cluster of `k` as before. A batch holds `n_append * outer.k * k` points, the `outer.k * k` of a cluster of
+  clusters consecutive and evaluated on one rank. With rho_o the cost of a cosmology at known outer coordinates it
+  costs `n_append (1 + (outer.k - 1) rho_o + outer.k (k - 1) rho)` full evaluations (`dataset/fast_slow.py`, `cost`).
+* **The convergence** reads the error at the first points of the clusters of clusters, the points the density filter
+  chose. The log has two lines beside it: the error at the other cosmologies' first points, and at the remaining
+  members; `RUN/fast_slow/batch_it_N.json` has all three, the outer chain's report under `outer`.
+* **The boosts** (`outer.boost_k`): `acquisition.boost.n / (boost_k * outer.boost_k)` posterior points, each first
+  `outer.boost_k` cosmologies from the network's posterior at its outer coordinates and then each cosmology a cluster
+  of `boost_k`, by the same chains about the conditional Gaussian of their mode's samples.
+* **The design** (`outer.design_k`): the design's cosmologies (`prior.n_samples / design_k`, a design of their own)
+  take their outer coordinates in groups of `outer.design_k` from a third design of `n_samples / (design_k *
+  outer.design_k)` points. A Latin hypercube then has one point in each of the `n_samples` strata of a fast
+  coordinate, `design_k` in each stratum of a slow one and `design_k * outer.design_k` in each stratum of an outer
+  one.
+
+**Choosing `outer.k`.** The rule of "Choosing k" with rho_o in place of rho: for the low-reheating runs rho_o is about
+10 / 190 on Planck and 20 / 200 on the H0 World Cup data, and the gain of 8 over independent cosmologies is about 5.5
+and 4.4 (16 gives 7.9 and 5.6). The cosmologies of one value of T_RH differ in every other parameter, so a member is
+worth more than a nuisance-only one; the batch has `n_append` distinct values of the outer parameters, which for one
+parameter is plenty.
+
+**Checked** by `tests/test_fast_slow.py` (the setting, the nested chains and designs, the boosts) and by
+`tests/mpi_fast_slow_smoke.py`, part 4: a two-rank run of the loop on a toy theory code whose stage depends on one
+slow parameter and keeps three results must solve that stage once per cluster of clusters in the design, the tempered
+batches and a boost, and its theory code once per cosmology.
+
 ## Keep these
 
 * A member's slow coordinates are copies of its cluster's first point. Anything between the draw and the
@@ -212,6 +265,8 @@ of 3000 clusters of 4 took 2194 s, the time of 3000 independent points.
   single precision is), or the cache misses and every member is a full evaluation. `tests/mpi_fast_slow_smoke.py`
   counts the theory code's calculations in a two-rank run of the loop under both schedules.
 * A cluster is evaluated on one rank, its members consecutively. Cobaya keeps three results per component.
+  With `outer` the unit is the cluster of clusters (`FastSlowConfig.group`, `boost_group`, `design_group`): one
+  rank, consecutive, so that the outer stage is solved once for all its cosmologies.
 * The convergence reads the error at the first points only. The other members are drawn where the network puts the
   tempered distribution, not where the training set is thin, and their errors within a cluster are correlated.
 * `n_append` counts clusters. The true calls of a batch are `n_append * k`, and the call journal counts them all.

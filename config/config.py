@@ -417,6 +417,48 @@ class BoostConfig:
 
 
 @dataclass(frozen=True)
+class OuterBlockConfig:
+    """acquisition.fast_slow.outer: a block of parameters slower than the slow ones, which a cluster of clusters
+    shares (dataset/fast_slow.py, docs/fast_slow.md, "A block slower still"). Each point the density filter chooses
+    becomes `k` cosmologies with its outer coordinates, the other coordinates from the network's tempered
+    distribution there, and each cosmology the first of a cluster of fast_slow.k. Made for a likelihood whose most
+    expensive stage depends on a few of the slow parameters only and keeps its last result: a reheating
+    temperature, whose neutrino stage CLASS++ solves once for all cosmologies at that temperature."""
+
+    slow: tuple  # the outer parameters by name; each must be one of fast_slow's slow parameters
+    k: int       # cosmologies per value of the outer parameters in a tempered batch, the filter's point included
+    # The same in a boost and in the design, or None: the boosts' (the design's) clusters are fast_slow's only.
+    # Each needs fast_slow's own boost_k (design_k).
+    boost_k: int | None = None
+    design_k: int | None = None
+    # For the log only: what a cosmology at known outer coordinates costs, in units of a full evaluation.
+    cost_ratio: float | None = None
+
+    @classmethod
+    def from_dict(cls, d):
+        _validate_mapping(cls, d)
+        slow = d.get("slow")
+        if (not isinstance(slow, (list, tuple)) or not slow
+                or not all(isinstance(name, str) for name in slow)):
+            raise ValueError("acquisition.fast_slow.outer.slow must be a non-empty list of parameter names")
+        if len(set(slow)) != len(slow):
+            raise ValueError("acquisition.fast_slow.outer.slow names a parameter twice")
+        sizes = {}
+        for key in ("k", "boost_k", "design_k"):
+            value = d.get(key)
+            if key == "k" and value is None:
+                raise ValueError("acquisition.fast_slow.outer needs k, the number of cosmologies per cluster")
+            if value is not None and (isinstance(value, (bool, str)) or int(value) != value or int(value) < 2):
+                raise ValueError(f"acquisition.fast_slow.outer.{key} must be an integer of at least 2"
+                                 + ("" if key == "k" else " or absent"))
+            sizes[key] = None if value is None else int(value)
+        ratio = d.get("cost_ratio")
+        if ratio is not None and not 0 <= float(ratio) <= 1:
+            raise ValueError("acquisition.fast_slow.outer.cost_ratio must be between zero and one or absent")
+        return cls(slow=tuple(slow), cost_ratio=None if ratio is None else float(ratio), **sizes)
+
+
+@dataclass(frozen=True)
 class FastSlowConfig:
     """acquisition.fast_slow: a tempered batch as clusters of `k` points that share their slow coordinates
     (dataset/fast_slow.py, docs/fast_slow.md). The density filter chooses `n_append` points as before; each then
@@ -445,10 +487,48 @@ class FastSlowConfig:
     # coordinates (n_samples strata) and in the slow ones (n_samples / design_k strata, design_k points in each).
     # prior.n_samples must be a multiple of it.
     design_k: int | None = None
+    # Optional `outer:` mapping (OuterBlockConfig): clusters of clusters that share a block slower still.
+    outer: OuterBlockConfig | None = None
+
+    @property
+    def group(self):
+        """Consecutive points of a tempered batch that one rank evaluates: a cluster, or a cluster of clusters."""
+        return self.k * (1 if self.outer is None else self.outer.k)
+
+    @property
+    def boost_group(self):
+        """The same in a boost: 1 when the boosts are not clustered."""
+        if self.boost_k is None:
+            return 1
+        return self.boost_k * (1 if self.outer is None or self.outer.boost_k is None else self.outer.boost_k)
+
+    @property
+    def design_group(self):
+        """The same in the design: 1 when the design is not clustered."""
+        if self.design_k is None:
+            return 1
+        return self.design_k * (1 if self.outer is None or self.outer.design_k is None else self.outer.design_k)
 
     @classmethod
     def from_dict(cls, d):
         _validate_mapping(cls, d)
+        outer = None
+        if d.get("outer") is not None:
+            outer = OuterBlockConfig.from_dict(d["outer"])
+            for key in ("boost_k", "design_k"):
+                if getattr(outer, key) is not None and d.get(key) is None:
+                    raise ValueError(f"acquisition.fast_slow.outer.{key} needs acquisition.fast_slow.{key}: "
+                                     "the clusters of a cluster of clusters")
+            slow = d.get("slow", "auto")
+            if not isinstance(slow, str) and isinstance(slow, (list, tuple)):
+                missing = [name for name in outer.slow if name not in slow]
+                if missing:
+                    raise ValueError(f"acquisition.fast_slow.outer.slow names parameters that are not slow: {missing}")
+                if set(outer.slow) == set(slow):
+                    raise ValueError("acquisition.fast_slow.outer.slow holds every slow parameter: a cosmology "
+                                     "would be its own cluster of clusters")
+        elif "outer" in d:
+            raise ValueError("acquisition.fast_slow.outer needs slow and k")
         sizes = {}
         for key in ("boost_k", "design_k"):
             value = d.get(key)
@@ -471,7 +551,7 @@ class FastSlowConfig:
             raise ValueError("acquisition.fast_slow.cost_ratio must be between zero and one or absent")
         return cls(k=int(d["k"]), slow=slow if isinstance(slow, str) else tuple(slow),
                    steps=int(d.get("steps", 150)), cost_ratio=None if ratio is None else float(ratio),
-                   **sizes)
+                   outer=outer, **sizes)
 
 
 @dataclass(frozen=True)

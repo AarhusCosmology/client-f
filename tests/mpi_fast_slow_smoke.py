@@ -8,6 +8,9 @@ Run by tests/run_mpi_smokes.py, or by itself: it starts mpiexec.
    of 12 clusters of 4: the theory code must have run once per cluster, so 36 of a batch's 48 evaluations
    reused it. That is the whole point of the setting, and it fails if a member's slow coordinates are
    not the very numbers of its cluster's first point, or if the members are not consecutive on a rank.
+3. design_k and boost_k.
+4. acquisition.fast_slow.outer: clusters of clusters, whose stage (a toy of a neutrino stage that depends on one
+   slow parameter) must run once per cluster of clusters in every phase.
 """
 import json
 import os
@@ -132,4 +135,45 @@ if __name__ == "__main__":
         assert boost["k"] == 4 and boost["clusters"] == 12 and abs(boost["cost"] - 12 * 1.3) < 1e-9, boost
         print(f"PASS design and boost in clusters: {clustered} clustered evaluations of {clustered + others}, "
               f"the theory code ran {theory} times", flush=True)
+
+        # 4. acquisition.fast_slow.outer: clusters of 3 cosmologies at one value of a, each of 4 points, in the
+        #    tempered batches, the design and a boost. The theory code must run once per cosmology and the stage of a
+        #    once per cluster of clusters: 12 per tempered batch of 12 x 3 x 4 points, 16 in the design of 128 points
+        #    (2 cosmologies at each), 4 in a boost of 48 points.
+        config["acquisition"]["fast_slow"] = dict(k=4, slow="auto", steps=5, cost_ratio=0.1, design_k=4, boost_k=4,
+                                                  outer=dict(slow=["a"], k=3, design_k=2, boost_k=3, cost_ratio=0.5))
+        (d / "config_outer.yaml").write_text(yaml.safe_dump(config))
+        record, stage_record = d / "theory_outer", d / "stage_outer"
+        said = mpi([ROOT / "client.py", d / "config_outer.yaml", "-i", 3, "-o", d / "runs_outer"], "chunked",
+                   extra=dict(FAST_SLOW_TOY_RECORD=str(record), FAST_SLOW_TOY_STAGE_RECORD=str(stage_record)))
+        assert "a cluster is 3 cosmologies that share a (acquisition.fast_slow.outer), each with 4 points" in said, \
+            said[-4000:]
+        assert "outer.design_k: 16 values of a, 2 cosmologies at each" in said, said[-4000:]
+        assert "a boost's 48 points are 4 posterior points, each the first of a cluster of 12" in said, said[-4000:]
+        (directory,) = (d / "runs_outer").iterdir()
+        stages = json.loads((directory / "objective_calls/summary.json").read_text())["stages"]
+        batches = [name for name in stages if name.startswith("acquisition/")]
+        boosts = [name for name in stages if name.startswith("boost/")]
+        assert len(batches) >= 1 and all(stages[name]["attempts"] == 144 for name in batches), stages
+        assert len(boosts) == 1 and stages[boosts[0]]["attempts"] == 48, (stages, said[-4000:])
+        design = [name for name in stages if name.startswith("initial")]
+        assert sum(stages[name]["attempts"] for name in design) == 128, stages
+        # evaluations outside the clusters (if a stage the loop adds has any) may each cost a calculation
+        others = sum(stage["attempts"] for name, stage in stages.items() if name not in {*design, *batches, *boosts})
+        theory = sum(len(file.read_text().splitlines()) for file in d.glob("theory_outer.*"))
+        solves = sum(len(file.read_text().splitlines()) for file in d.glob("stage_outer.*"))
+        batch = json.loads((directory / "fast_slow" / f"batch_it_{batches[0].split('it')[-1]}.json").read_text())
+        boost = json.loads((directory / "fast_slow" / f"boost_it_{boosts[0].split('it')[-1]}.json").read_text())
+        # a cosmology whose chain rejected every proposal since the one before repeats it, and Cobaya's cache keeps it
+        repeated = round(batch["outer"]["unmoved"] * batch["outer"]["clusters"] * 2) + sum(
+            round(mode["unmoved"] * mode["clusters"] * 2) for mode in boost["outer_modes"] if mode)
+        assert 0 <= theory - (32 + 36 * len(batches) + 12 - repeated) <= others, (stages, theory, repeated)
+        assert 0 <= solves - (16 + 12 * len(batches) + 4) <= others, (stages, solves)
+        assert batch["clusters"] == 36 and batch["outer"]["clusters"] == 12 and batch["outer"]["slow"] == ["a"], batch
+        assert (batch["held_out_first"]["n"], batch["held_out_cosmologies"]["n"], batch["held_out_others"]["n"]) \
+            == (12, 24, 108), batch
+        assert abs(batch["cost"] - 12 * (1 + 2 * 0.5 + 3 * 3 * 0.1)) < 1e-9, batch
+        assert boost["k"] == 4 and boost["outer_k"] == 3 and boost["clusters"] == 4, boost
+        assert abs(boost["cost"] - 4 * (1 + 2 * 0.5 + 3 * 3 * 0.1)) < 1e-9, boost
+        print(f"PASS clusters of clusters: the theory code ran {theory} times, the stage {solves} times", flush=True)
     print("MPI fast/slow smoke passed", flush=True)
