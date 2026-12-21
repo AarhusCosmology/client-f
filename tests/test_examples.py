@@ -32,3 +32,6 @@ class Examples(unittest.TestCase):
         far = yaml.safe_load((ROOT / "input/recommended_non_gaussian.yaml").read_text())
         self.assertNotIn("train_domain", near["acquisition"]["boost"])
         self.assertEqual(far["acquisition"]["boost"]["train_domain"], 1.25)
+        # both look where the tempered chain's cooled walkers climb to; only the non-Gaussian set has the pilot
+        self.assertTrue(near["acquisition"]["audit"]["chain"] and far["acquisition"]["audit"]["chain"])
+        self.assertNotIn("posterior", near["acquisition"]["audit"])

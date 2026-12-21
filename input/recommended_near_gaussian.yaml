@@ -21,7 +21,7 @@ acquisition:
   n_neighbors: 20
   target_temperature: 7.0
   n_inject: 100               # fitted to the points near the best
-  audit: {}                   # the audit's defaults (docs/audit_optima.md)
+  audit: {chain: true}        # the audit's defaults and, in the boosts, its chain search (docs/audit_optima.md)
   boost:
     n: 3000                   # posterior points per boost
     start_iteration: 30       # at the latest: the boosts begin when the ordinary loop has converged

@@ -166,6 +166,29 @@ class Regions(unittest.TestCase):
         self.assertAlmostEqual(float(restricted(tf.constant(corner)).numpy()[0]),
                                -FLOOR - STRENGTH * (rho - 2.0) ** 2, delta=1e-3 * STRENGTH * rho ** 2)
 
+    def test_the_wall_starts_at_the_network_on_the_surface_where_that_is_below_the_floor(self):
+        # A network 2e5 below the best at the surface (floor: 1000 below). With the floor alone the
+        # surrogate rose by 199 000 on leaving the region, and walkers that left stayed outside.
+        predict = lambda x: -5.0e4 * tf.square(self.region.rho_tf(x))
+        restricted = self.region.restrict(predict)
+        u = np.random.default_rng(5).uniform(size=(400, NDIM)).astype(np.float32)
+        rho = self.region.rho(u)
+        outside = rho > 2.0
+        self.assertTrue(outside.any() and (~outside).any())
+        values = restricted(tf.constant(u)).numpy()
+        np.testing.assert_array_equal(values[~outside], predict(tf.constant(u)).numpy()[~outside])
+        np.testing.assert_allclose(values[outside], -2.0e5 - STRENGTH * (rho[outside] - 2.0) ** 2, rtol=2e-3)
+        # leaving along a line from the centre, the surrogate never rises
+        mean = self.region.means[0]
+        direction = (u[outside][:20] - mean) / (rho[outside][:20, None] / 2.0)       # reaches rho = 2 at t = 1
+        for t_in, t_out in ((0.999, 1.001), (0.9, 1.5), (0.5, 3.0)):
+            inner = restricted(tf.constant((mean + t_in * direction).astype(np.float32))).numpy()
+            outer = restricted(tf.constant((mean + t_out * direction).astype(np.float32))).numpy()
+            self.assertTrue(np.all(outer < inner))
+        # and where the network at the surface is above the floor, the wall is the one it was
+        high = self.region.restrict(lambda x: tf.reduce_sum(x, axis=1))(tf.constant(u)).numpy()
+        np.testing.assert_allclose(high[outside], -FLOOR - STRENGTH * (rho[outside] - 2.0) ** 2, rtol=2e-3)
+
     def test_projection_brings_outside_points_to_the_surface(self):
         rng = np.random.default_rng(8)
         u = rng.uniform(size=(500, NDIM)).astype(np.float32)          # box units = physical here

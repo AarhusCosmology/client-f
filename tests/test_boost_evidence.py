@@ -67,6 +67,39 @@ class BoostEvidence(unittest.TestCase):
         d = np.where(light["label"] == 0, rng.normal(0.0, 0.2, 2000), rng.normal(0.0, 2.0, 2000))
         self.assertTrue(boost_report(light, light["predicted"] + d)["evidence"]["corrected"]["reliable"])
 
+    def test_a_mode_with_a_false_part_is_not_reliable(self):
+        # 5% of the points of a mode that carries the evidence lie where the truth is thousands
+        # below the network: nine tenths of its points are effective, and the value is not reliable.
+        draw = two_modes(n=2000, seed=6)
+        rng = np.random.default_rng(7)
+        d = rng.normal(0.05, 0.2, 2000)
+        calm = boost_report(draw, draw["predicted"] + d)["evidence"]
+        self.assertEqual(calm["corrected"]["false_fraction"], 0.0)
+        self.assertTrue(calm["corrected"]["reliable"])
+        rows = np.flatnonzero(draw["label"] == 0)[:50]                               # 5% of mode 1's 1000 points
+        false = d.copy()
+        false[rows] = -3000.0
+        e = boost_report(draw, draw["predicted"] + false)["evidence"]
+        self.assertAlmostEqual(e["corrected"]["false_fraction"], 0.05)
+        self.assertGreater(e["corrected"]["effective_fraction"], 0.85)
+        self.assertFalse(e["corrected"]["reliable"])
+        self.assertIn("a part of that mode of the network is false", evidence_line(e))
+        # a constant offset of the network is no false part, however large
+        shifted = boost_report(draw, draw["predicted"] + d - 500.0)["evidence"]["corrected"]
+        self.assertEqual(shifted["false_fraction"], 0.0)
+        self.assertTrue(shifted["reliable"])
+        # under 1% of a mode's points, and points the likelihood refused, do not decide it
+        few = d.copy()
+        few[rows[:9]] = -3000.0
+        self.assertTrue(boost_report(draw, draw["predicted"] + few)["evidence"]["corrected"]["reliable"])
+        refused = (draw["predicted"] + d).astype(float)
+        refused[rows] = -np.inf
+        marked = np.zeros(2000, bool)
+        marked[rows] = True
+        r = boost_report(draw, refused, zero_density=marked)["evidence"]["corrected"]
+        self.assertEqual(r["false_fraction"], 0.0)
+        self.assertTrue(r["reliable"])
+
     def test_refused_points_have_weight_zero_and_count(self):
         draw = two_modes(n=8)
         draw["predicted"] = np.zeros(8)

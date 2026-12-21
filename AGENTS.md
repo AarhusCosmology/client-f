@@ -225,6 +225,14 @@ network, the same number from every mode; read [docs/boost.md](docs/boost.md). K
   the corrected weights of every mode (`boost_report`, `correction_withheld_reason`,
   `failed`): do not give it weight zero, its mode's mean is not known. Never drop refused
   points from the denominator: that over-rates the mode they were drawn in.
+* The corrected ln Z of a boost is `reliable` only with at least half the points of every mode
+  that carries the evidence effective AND at most 1% of such a mode's points more than 50 below
+  the network (`false_fraction`, `FALSE_DEPTH`, `FALSE_SHARE` in `dataset/boost.py`; refused
+  points are not counted). Do not replace the second rule by the size of the correction or by
+  the bridge's efficiency: on 2411 earlier boosts a correction above 0.5 refused seven that
+  agree with their runs (a constant offset of the network is corrected exactly) and an
+  efficiency below 0.02 refused 107 (it falls with the number of parameters); a mode that
+  loses the network's evidence under the true values refused five good ones (docs/boost.md).
 * `mode_depth` (opt-in) leaves out a mode whose highest maximum lies more
   than that below the highest mode's, before its chain is run; the highest mode always stays.
   It is decided by the modes' maxima, never by their weights (the same-number rule above is
@@ -424,7 +432,14 @@ targets; read [docs/target_tail.md](docs/target_tail.md). Keep these:
   the empty corners (the twin: maxima 2000 above the best). Do not recommend it without the
   region.
 * The region is built from boost rows only, and only from those whose true value confirms
-  them. No network enters it. Outside it the surrogate does not evaluate the network.
+  them. No network enters it.
+* The chains' wall (`Region.restrict`) must never be above the network just inside the region:
+  its top is min(floor, network at the surface point on the line to the mode's centre). With
+  the floor alone the surrogate rose by 3e4 to 1.5e5 on leaving the region of two real runs
+  with a thin degeneracy, and walkers that crossed stayed outside (21 December 2026;
+  docs/boost_background_region.md, "The top of the wall"). Keep it at one network evaluation
+  per point. `RegionWall` (profiles, views, combined emulators) still has the floor alone:
+  do not run a sampler on it without checking the network at the surface.
 * The audit's searches are projected onto the region (`Region.project_unit`), not walled: a
   wall throws a 58-parameter search about (14 792 end points for 14 976 starts, against one).
 * Current boost groups never share historical rows. Match clouds by verified-row overlap,

@@ -193,8 +193,10 @@ boost, keep their own covariance, and saved region files are not rewritten.
 Who sees it, from the second boost on:
 
 * the **tempered chain** and through it the **boost's own chains**: the surrogate is the
-  network inside and, outside, a value that does not look at the network at all
-  (`SurrogateLikelihood(model, metadata, region=)`);
+  network inside and a wall outside (`SurrogateLikelihood(model, metadata, region=)`). The
+  wall falls as 10^4 (rho - edge)^2 from its top, which is 1000 below the best true value, or
+  the network's value where the line to the centre of the mode crosses the surface of the
+  region when that is lower (21 December 2026; "The top of the wall" below);
 * the **audit**: its searches are projected onto the region (`find_maxima(..., project=)`),
   so only maxima a T = 1 consumer could meet are evaluated and trained on;
 * `client.py evidence RUN`, by default (`--region none` for the bare
@@ -204,6 +206,29 @@ Who sees it, from the second boost on:
   profile's optima are given the network inside the region and the wall outside, as a Keras
   model at double precision (`model.network.restrict_model`). A profile of the bare network
   of a real 49-parameter run found maxima 40 posterior sigma from the data.
+
+**The top of the wall.** Until 21 December 2026 the wall started 1000 below the best true
+value everywhere. That is far below the network at the surface of the region when the
+posterior fills its ellipsoid: in eight of twelve real runs of 16 and 17 parameters the
+network at the surface was at most 1800 below the best true value, and in two more at most
+1e4. In two runs with a thin
+degeneracy (Planck with curvature, Planck with w0 and wa) the ellipsoid is a poor
+description, the network at the surface was 3e4 to 1.5e5 below, and the surrogate rose by
+that much on leaving the region. A chain started in the region (`Region.start`, uniform
+within the reach of the boost points) had 53% and 26% of its walkers where the network was
+already below the wall. A walker that crossed the surface there stayed outside: a stretch
+move back towards the others lands where the network is about 1e4 lower. One or two of 256
+walkers were left there in 7 of 131 posterior chains, with an acceptance of 0.3 to 0.7%, and
+the standard deviations of those chains were up to 35% too large. The boosts' own chains
+start on cooled walkers in the bulk and were not affected.
+
+The wall now starts at the network's value at the surface where that is below the floor, so
+the surrogate never rises on leaving the region. It is never above the wall it was, and
+where the network at the surface is above the floor it is the same wall. With 2048 walkers
+and 1000 steps on the networks of the two runs, 7 and 3 walkers ended outside with the wall
+as it was and none with the new one. The network is evaluated once per point, as before (at
+the point inside, at its surface point outside). The Keras form of the wall
+(`model.network.RegionWall`: profiles, views, combined emulators) still starts at the floor.
 
 Measured with the edge at 2:
 

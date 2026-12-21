@@ -28,7 +28,7 @@ runs, the 49-parameter run, HiLLiK). The settings of the reference runs:
 
 ```yaml
 acquisition:
-  audit: {}                  # the audit's defaults (docs/audit_optima.md)
+  audit: {chain: true}       # the audit's defaults and, in the boosts, its chain search (docs/audit_optima.md)
   boost:
     n: 3000                  # posterior points per boost
     start_iteration: 30      # at the latest: with convergence.metric tempered_batch_scatter the
@@ -633,7 +633,7 @@ network,
 the mean over mode k's points, a refused point counted with weight zero. Its error adds each
 mode's bridge error and the standard error of ln <exp(D)>_k in quadrature. Both are in
 `evidence` of `RUN/boost/boost_it_N.json` (`network`, `corrected` with `correction` and
-`correction_error`, `effective_fraction`, `reliable`, `points`, `approximate`, and `withheld`
+`correction_error`, `effective_fraction`, `false_fraction`, `reliable`, `points`, `approximate`, and `withheld`
 with the reason when there is no corrected value: a point without a value, a mode without a
 point, or every point refused).
 
@@ -664,6 +664,25 @@ scatter 0.79) and of 40 parameters with two twisted pairs (2%, scatter 0.94) rea
 0.54 low, three times their error. The network's own ln Z was 1.3 and 3.3 low there.
 What is left is the bridge's: a boost's chain may hold only a few autocorrelation times at 40
 or more parameters (`steps`), and the error given covers that only in part.
+
+**Where a part of a mode of the network is false** the value is not `reliable` either. The
+report gives the largest share, over the modes that carry the evidence, of points whose true
+value lies more than 50 below the network, measured against the mode's median of true minus
+network (`false_fraction`); points the likelihood refused are not counted. Above 1% the log
+says so. It happened in one real boost (21 December 2026): a network of a 17-parameter
+w0wa run had a maximum 1700 above the best true value at a corner of the prior, 4.8% of the
+points of the real mode lay on its slope with true values thousands below the network, and
+the corrected ln Z was 0.2 above the run's other boosts, ten times its error, with 90% of
+the points effective. Of 2411 earlier boosts with at least half their points effective (279
+runs on twisted Gaussians to 160 parameters, Euclid, axion, SIDR+DRMD, SInu, DUNE and CMB
+likelihoods of 49 to 152 parameters) no other had more than 1% of a mode's points 50 below.
+Three rules that look simpler were measured on the same boosts and are not used: a
+correction above 0.5 in absolute value would have refused seven boosts that agree with their
+runs (a network with a constant offset is corrected exactly), a bridge efficiency below
+0.02 would have refused 107, since the efficiency falls with the number of parameters, and
+refusing a boost in which a mode with at least 1% of the network's evidence has under 1% of
+the corrected evidence would have refused five that agree with their runs (a false mode that
+is well separated from the real ones does no harm to their evidence).
 
 **With the density filter** the points are not posterior draws, and the identity holds only
 for draws: the value is marked `approximate`. It is close where the network's error is

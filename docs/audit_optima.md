@@ -322,6 +322,23 @@ nothing is flagged that is the cooling alone, since the chain is the sampling st
 16-parameter real run a chain is about four minutes on the cluster, and a cooling one to two
 minutes on a laptop.
 
+In the near-Gaussian settings (21 December 2026). `input/recommended_near_gaussian.yaml`
+now has `chain: true`, without the posterior pilot and with `tau` 10. Two networks of a grid
+of twelve real runs of 16 and 17 parameters had a maximum on the surface of the boost region
+which the climbs could not hold (they are projected onto the region after every step of
+fixed size: started on a peak 13.9 above the best true value, the ascent ended at +2.2).
+The boost's cooled walkers stood on both, 1707 and 13.9 above the best true value, before any
+true evaluation, and one and two boosts went to them. What the setting does elsewhere was
+counted on the records of earlier runs. The chain search has run in 1183 audits of 75 runs
+(axion, SIDR+DRMD, DUNE, combs, twins, ridges; all with `tau` 5 and the pilot): it flagged a
+maximum in 32, and the boosts after those had the scatter of their neighbours (median ratio
+0.98). In 2151 boosts of 180 runs without it and with `tau` 10 (twisted Gaussians to 160
+parameters, Euclid, CMB likelihoods of 49 to 152 parameters) the boost's cooled walkers were
+more than 10 above the best true value in 22: in 12 the maximum was false (the network more
+than 10 above the truth at that mode's points), and in 10 it was not, where the search
+would have spent up to `k` true evaluations and one more chain. Not yet run: a near-Gaussian
+real run with the setting from its first boost.
+
 Not established: one real case analysed on its own, after the run on two saved networks;
 otherwise it has run only together with other settings, in the branches of
 [boost.md](boost.md#two-recommended-settings). The boosts corrected the same maximum by

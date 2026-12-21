@@ -363,6 +363,22 @@ def boost_report(draw, truth, ignore=None, zero_density=None):
 # the points 0.94 and 0.79), read 0.54 and 0.20 low, three times their error.
 EFFECTIVE_FLOOR = 0.5
 
+# A point of a mode whose true value lies more than FALSE_DEPTH below the network, against the
+# mode's median of true minus network, is a point where the network has posterior and the truth
+# has none. Where more than FALSE_SHARE of the points of a mode that carries the evidence are
+# such points, a part of that mode of the network is false, its chain and bridge were made on a
+# distribution that is not the posterior, and the corrected ln Z is not `reliable` although most
+# of its points are effective. One real boost did this (a w0wa network with a false maximum
+# 1700 above the best true value at a corner of the prior, 21 December 2026): 4.8% of the real
+# mode's points lay on the slope of the false maximum, 90% of its points were effective, and its
+# corrected ln Z was 0.2 above the run's other boosts, ten times its error. Of 2411 earlier
+# boosts with at least half their points effective (279 runs: twisted Gaussians to 160
+# parameters, Euclid, axion, SIDR+DRMD, SInu, DUNE, CMB at 49 to 152 parameters) no other had
+# more than 1% of a mode's points 50 below. Points the likelihood refused are not counted: they
+# are zeros of the true posterior, not errors of the network.
+FALSE_DEPTH = 50.0
+FALSE_SHARE = 0.01
+
 
 def boost_evidence(draw, truth, refused, unresolved):
     """ln Z of the boost's network and ln Z with the true values at the boost's points.
@@ -384,6 +400,9 @@ def boost_evidence(draw, truth, refused, unresolved):
 
     `effective_fraction` is the smallest fraction of effective points over the modes that carry
     at least 1% of the corrected evidence; below EFFECTIVE_FLOOR the value is not `reliable`.
+    `false_fraction` is the largest share, over the same modes, of points whose true value is
+    more than FALSE_DEPTH below the network (against the mode's median of true minus network);
+    above FALSE_SHARE the value is not `reliable` either.
 
     Withheld (`withheld` gives the reason) when a point has no value (NaN, +inf, an unmarked
     -inf), a mode has no point, or every point of every mode was refused."""
@@ -407,7 +426,7 @@ def boost_evidence(draw, truth, refused, unresolved):
               "one or more modes have no points" if any(not np.any(label == k) for k in range(len(modes))) else None)
     if reason is not None:
         return dict(out, corrected=None, withheld=reason)
-    log_mean, standard, effective = [], [], []
+    log_mean, standard, effective, false = [], [], [], []
     for k in range(len(modes)):
         rows = label == k
         ok = rows & np.isfinite(truth) & ~refused
@@ -417,11 +436,13 @@ def boost_evidence(draw, truth, refused, unresolved):
             log_mean.append(-np.inf)
             standard.append(0.0)
             effective.append(0.0)
+            false.append(0.0)
             continue
         w = np.concatenate([np.exp(d - d.max()), np.zeros(n - len(d))])   # refused points: weight zero, counted
         log_mean.append(float(d.max() + np.log(w.mean())))
         standard.append(float(np.std(w, ddof=1) / w.mean() / np.sqrt(n)) if n > 1 else float("inf"))
         effective.append(float(w.sum() ** 2 / np.sum(w ** 2) / n))
+        false.append(float(np.count_nonzero(d < np.median(d) - FALSE_DEPTH) / n))
     corrected_k = values + np.array(log_mean)
     if not np.any(np.isfinite(corrected_k)):
         return dict(out, corrected=None, withheld="every point of every mode was refused")
@@ -430,10 +451,12 @@ def boost_evidence(draw, truth, refused, unresolved):
     standard = np.array(standard)
     correction_error = float(np.sqrt(np.sum((weights * standard) ** 2)))
     fraction = float(min(f for f, c in zip(effective, weights) if c >= 0.01))
+    false_fraction = float(max(f for f, c in zip(false, weights) if c >= 0.01))
     out["corrected"] = dict(
         log_evidence=corrected, correction=corrected - network, correction_error=correction_error,
         error=None if errors is None else float(np.sqrt(np.sum(weights ** 2 * (errors ** 2 + standard ** 2)))),
-        effective_fraction=fraction, reliable=fraction >= EFFECTIVE_FLOOR)
+        effective_fraction=fraction, false_fraction=false_fraction,
+        reliable=fraction >= EFFECTIVE_FLOOR and false_fraction <= FALSE_SHARE)
     out["withheld"] = None
     return out
 
@@ -450,8 +473,12 @@ def evidence_line(evidence):
         return line + f"; with the true values withheld ({evidence['withheld']})"
     return (line + f"; with the true values at the boost points {c['log_evidence']:.4f}{pm(c['error'])} (correction "
             f"{c['correction']:+.4f} +- {c['correction_error']:.4f})"
-            + ("" if c["reliable"] else f"; NOT RELIABLE, only {100 * c['effective_fraction']:.0f}% effective points: the "
-               "correction rests on a few of them, reads low and its error is too small")
+            + ("" if c["reliable"] else
+               f"; NOT RELIABLE, only {100 * c['effective_fraction']:.0f}% effective points: the "
+               "correction rests on a few of them, reads low and its error is too small"
+               if c["effective_fraction"] < EFFECTIVE_FLOOR else
+               f"; NOT RELIABLE, {100 * c.get('false_fraction', 0.0):.1f}% of the points of a mode that carries the evidence "
+               f"have a true value more than {FALSE_DEPTH:g} below the network: a part of that mode of the network is false")
             + ("; approximate, the points are density-filtered, not posterior draws" if evidence["approximate"] else ""))
 
 

@@ -83,6 +83,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   Z = Z_network <exp(true - network)>, with errors; no extra true call. On twisted Gaussians of 10 to 40 parameters
   with an exact ln Z the second is within 0.001-0.005 of it from the second boost on, where the network's own is
   0.002-0.05 off. With the density filter it is marked approximate ([guide](docs/boost.md), "The evidence").
+  Not `reliable` either when a part of a mode of the network is false (21 December 2026): more than 1% of the points
+  of a mode that carries the evidence have a true value more than 50 below the network (`false_fraction`). One real
+  boost beside a false maximum read 0.2 high, ten times its error, with 90% of its points effective; of 2411 earlier
+  boosts with at least half their points effective no other is refused by the rule.
 - **HMC for the modes' chains (opt-in prototype).** `sampler: hmc` samples each mode's T = 1 chain with the walkers as
   independent HMC chains on the network (dense mass matrix, step size and trajectory length tuned in a warm-up, the
   box's walls reflecting). AIES's autocorrelation time grows as about D^1.35, so its 10 000 steps missed ln Z by 0.17
@@ -95,6 +99,9 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   one axion network it missed a tail, so AIES stays the default; HMC is for about 80 parameters and more.
 - **Where the network is believed.** `region` confines chains and searches to where verified boost points reach; `region_quantile`
   makes that reach robust against a far point ([guide](docs/boost_background_region.md)).
+  Outside the region the chains' wall starts at the network's value at the surface where that is below the floor (21
+  December 2026), so that the surrogate never rises on leaving the region: on two real runs with a thin degeneracy it
+  rose by 3e4 to 1.5e5 and one or two of 256 walkers of the posterior chains stayed outside.
 - **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least
   squares to the rows near the best, as the injection does); `train_domain` trains only near the posterior;
   a warm-started training of the boost phase keeps the weights at the end of its schedule, and one from random weights
@@ -143,6 +150,8 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   alone reported clear with +5.9 and the boost's chain then found a summit 19.7 above the best true value.
   When the sampling step takes the chain of the audit's last look, the boost takes that look's cooled walkers and
   summits as well and does not cool them a second time (16 December 2026).
+  `input/recommended_near_gaussian.yaml` has `audit.chain` from 21 December 2026: two real networks had a maximum on
+  the surface of the region that the climbs cannot hold and the cooled walkers found ([guide](docs/audit_optima.md)).
 - **The audit's searches on several ranks.** `audit.search_ranks`, opt-in (16 December 2026): the climbs of a search are
   divided among the MPI ranks, which otherwise wait while rank 0 searches. The maxima are the same up to rounding. Each
   rank which climbs runs TensorFlow (about 1 GB). On four laptop ranks a search of 12 672 starts took 90 to 103 s

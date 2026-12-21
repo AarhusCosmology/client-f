@@ -12,9 +12,11 @@ rho(theta) is the smallest, over the modes, of the Mahalanobis distance to the m
 divided by the largest such distance among the mode's own rows; inside means rho <= inflate.
 No network enters and nothing is assumed about the shape beyond one ellipsoid per mode.
 
-`restrict` gives the surrogate a consumer should see: the network inside, and outside a value
-that does not look at the network at all, far below anything inside and falling away from the
-region, so that a search or a sampler started anywhere in the box is led to it.
+`restrict` gives the surrogate a consumer should see: the network inside, and outside a wall
+that falls away from the region, so that a search or a sampler started anywhere in the box is
+led to it. The wall starts at the floor, or at the network's own value where the line to the
+centre crosses the surface of the region when that is lower: it is never above the floor, and
+never above the network just inside.
 
 Measured on the analytic targets (docs/boost.md): with inflate 2 none of 2e6 exact posterior
 draws lies outside (58 parameters, and the two-mode twin with 16), all known false maxima lie at
@@ -27,8 +29,10 @@ from pathlib import Path
 
 import numpy as np
 
-# Outside the region the restricted surrogate is  floor - STRENGTH (rho - inflate)^2,  with
-# floor = best true value - FLOOR.
+# Outside the region the restricted surrogate is  top - STRENGTH (rho - inflate)^2,  with
+# floor = best true value - FLOOR and top = min(floor, the network at the surface of the region
+# on the line to the centre of the nearest mode). Region.restrict has that top; the Keras form
+# (model.network.RegionWall, for the profile code, views and combined emulators) has top = floor.
 FLOOR = 1000.0
 STRENGTH = 1.0e4
 
@@ -199,15 +203,31 @@ class Region:
         return tf.where((scale < 1.0)[:, None], centre + (u - centre) * scale[:, None], u)
 
     def restrict(self, predict):
-        """predict: (n, ndim) -> (n,). The same inside the region; outside, the wall."""
+        """predict: (n, ndim) -> (n,). The same inside the region; outside, the wall.
+
+        The wall is  min(floor, predict at the surface) - STRENGTH (rho - inflate)^2,  the
+        surface point being where the line to the centre of the nearest mode leaves the region
+        (`project_unit`). With the floor alone the surrogate rose on leaving the region
+        wherever the network at the surface was below the floor, and a walker that crossed
+        there stayed outside: on two real likelihoods with a thin degeneracy the network at
+        the surface was 3e4 to 1.5e5 below the best true value, 53% and 26% of the points of
+        `start` lay where it was below the floor, and one or two of 256 walkers of the
+        posterior chains were left on the outside of the surface (21 December 2026). The
+        network is evaluated once, at the point itself inside and at its surface point outside.
+        """
         import tensorflow as tf
 
         edge = tf.constant(self.inflate, tf.float32)
         floor = tf.constant(self.floor, tf.float32)
+        lower = tf.constant(self.lower, tf.float32)
+        width = tf.constant(self.width, tf.float32)
 
         def restricted(x):
             rho = self.rho_tf(x)
-            return tf.where(rho <= edge, predict(x), floor - STRENGTH * tf.square(rho - edge))
+            inside = rho <= edge
+            surface = lower + self.project_unit((x - lower) / width) * width
+            value = predict(tf.where(inside[:, None], x, surface))
+            return tf.where(inside, value, tf.minimum(floor, value) - STRENGTH * tf.square(rho - edge))
 
         return restricted
 

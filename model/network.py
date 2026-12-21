@@ -104,7 +104,10 @@ class RegionWall(tf.keras.layers.Layer):
     The Keras form of sampling.region.Region.restrict, for consumers that take a Keras model
     and copy it (the profile code, restrict_model below). Inputs: [value (n, 1), x (n, ndim)].
     Where rho(x) <= edge the value passes through; elsewhere the output is
-    floor - strength (rho - edge)^2, which does not depend on the network. The region's numbers
+    floor - strength (rho - edge)^2, which does not depend on the network. (Region.restrict,
+    which the chains see, lowers the top of its wall to the network at the surface of the
+    region where that is below the floor; this layer does not, and a sampler should not be
+    run on it where the network at the surface is far below the floor.) The region's numbers
     are plain constants at double precision, cast to the layer's own: they are no weights, and
     a copy at another precision is rebuilt from the config.
     """
