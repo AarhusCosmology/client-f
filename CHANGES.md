@@ -104,8 +104,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   rose by 3e4 to 1.5e5 and one or two of 256 walkers of the posterior chains stayed outside.
 - **Training.** `background` puts a fixed quadratic under the network (`background_fit: least_squares` fits it by least
   squares to the rows near the best, as the injection does); `train_domain` trains only near the posterior;
-  a warm-started training of the boost phase keeps the weights at the end of its schedule, and one from random weights
-  does with `training.random_start_weights: last`. The warm start stays the default in the
+  a warm-started training of the boost phase keeps the weights at the end of its schedule, and so does one from random
+  weights (`training.random_start_weights: last`, the default since 23 December 2026: the first training of the boosts
+  kept an early epoch in about four real runs in ten, with two to three times the error where it fell early in the
+  schedule; `best` keeps the epoch of the lowest validation loss). The warm start stays the default in the
   boosts; `training.warm_start: false` (random weights) is for a likelihood on which warm-started networks stop improving
   ([guide](docs/boost.md)).
 - **Several trainings per network.** `training.members` trains each network of the boost phase K times, the extra ones from

@@ -919,20 +919,33 @@ class TrainingConfig:
     warm_start: bool = True
     # random_start_weights: which weights a training of the boost phase that starts from random
     # weights keeps (warm_start: false, the first training after the background is fitted, and the
-    # members from random weights of training.members): best (the default) the epoch of the lowest
-    # validation loss, as before; last the weights at the end of the schedule, as a warm-started
-    # training of the boost phase always does. The ordinary loop is unchanged.
+    # members from random weights of training.members): last (the default since 23 December 2026)
+    # the weights at the end of the schedule, as a warm-started training of the boost phase always
+    # does; best the epoch of the lowest validation loss, the behaviour before. The ordinary loop
+    # is unchanged.
     #
-    # WHY. The lowest validation loss is a poor guide to the error at the posterior, and which
-    # choice is better depends on the likelihood. Networks 18, 24 and 35 of a Euclid network-truth
-    # run trained again from random weights on their own training sets (two seeds each, 18 November
-    # 2026): two of the six kept an early epoch (159 and 79) with twice the error at the posterior
-    # points; with the last weights all six were within 3-10% of the warm-started run. On network 7 of
-    # an analytic egg-box run with an unresolved comb (19 November) the best epochs (101, 131 of about
-    # 470) fitted the Gaussian directions to 0.29 and 0.31 and the last weights to 0.38 and 0.53 (the
-    # warm-started network 2.11): there the early epoch had not yet fitted the comb as noise
-    # (docs/boost.md, "Weights kept by a training from random weights"). Opt-in until measured on runs.
-    random_start_weights: str = "best"
+    # WHY. The lowest validation loss is a poor guide to the error at the posterior. The first
+    # training of the boosts has the design points in its set, and its validation loss is then the
+    # misfit of the held-out design points, flat and noisy from about epoch 100 on while the fit
+    # near the posterior is still improving. Replayed on the training sets of four real runs (44 to
+    # 49 parameters, two seeds each, 23 December 2026), every one of the eight trainings kept an
+    # epoch between 111 and 333 of 511 to 693, with 2.0 to 2.8 times the error at the runs' true
+    # values of the same training's last weights; the last weights reproduced the runs' own
+    # networks, which had kept their last or a late epoch. Of the 55 first boost trainings of runs
+    # since 12 December, 19 kept an epoch more than 50 before the end. The next warm-started
+    # training repairs an early epoch to within 10%, so the error of the last network is the same
+    # and what is gained is the first boost network, the one the second boost is drawn from. In
+    # the replays of eight other real runs (15 to 82 parameters) the lowest validation loss fell
+    # at or near the last epoch, and the choice changes nothing there. Earlier: networks 18, 24 and
+    # 35 of a Euclid network-truth run trained again from random weights (two seeds each, 18
+    # November): two of the six kept an early epoch (159 and 79) with twice the error; with the
+    # last weights all six were within 3-10% of the warm-started run.
+    # The one case measured the other way: on network 7 of an analytic egg-box run with an
+    # unresolved comb (19 November) the best epochs (101, 131 of about 470) fitted the Gaussian
+    # directions to 0.29 and 0.31 and the last weights to 0.38 and 0.53 (the warm-started network
+    # 2.11): there the early epoch had not yet fitted the comb as noise (docs/boost.md, "Weights
+    # kept by a training from random weights"). A member can keep best by training.member_settings.
+    random_start_weights: str = "last"
     # weight_decay: decoupled weight decay (AdamW, training/training.py build_optimizer) of the
     # Dense kernels in the boost phase's warm-started trainings: rank 0's from network N - 1, and a
     # member with start: warm; 0 is Adam. A training from random weights is not decayed (the first
@@ -1188,7 +1201,7 @@ class TrainingConfig:
         pilot_depth = d.get("member_pilot_depth")
         if pilot_depth is not None and not float(pilot_depth) > 0:
             raise ValueError("training.member_pilot_depth must be positive")
-        random_start_weights = str(d.get("random_start_weights", "best"))
+        random_start_weights = str(d.get("random_start_weights", "last"))
         if random_start_weights not in ("best", "last"):
             raise ValueError("training.random_start_weights must be best or last")
         pilot_score = str(d.get("member_pilot_score", "corrected"))

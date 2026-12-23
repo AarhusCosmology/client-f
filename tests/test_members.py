@@ -328,14 +328,17 @@ class RandomStartWeights(unittest.TestCase):
 
         self.assertTrue(keeps_last_weights(True, True))                   # warm, boost phase: always the last
         self.assertFalse(keeps_last_weights(True, False))                 # the ordinary loop: never
-        self.assertFalse(keeps_last_weights(False, True))                 # random weights: best by default
+        self.assertTrue(keeps_last_weights(False, True))                  # random weights: last by default
         self.assertTrue(keeps_last_weights(False, True, "last"))
+        self.assertFalse(keeps_last_weights(False, True, "best"))         # the epoch of the lowest validation loss
         self.assertFalse(keeps_last_weights(False, False, "last"))        # not in the ordinary loop
+        self.assertFalse(keeps_last_weights(False, False))
 
     def test_the_setting(self):
-        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING)).random_start_weights, "best")
-        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, random_start_weights="last")).random_start_weights,
-                         "last")
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING)).random_start_weights, "last")
+        self.assertEqual(TrainingConfig.__dataclass_fields__["random_start_weights"].default, "last")
+        self.assertEqual(TrainingConfig.from_dict(dict(TRAINING, random_start_weights="best")).random_start_weights,
+                         "best")
         with self.assertRaises(ValueError):
             TrainingConfig.from_dict(dict(TRAINING, random_start_weights="first"))
 

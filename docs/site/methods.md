@@ -113,6 +113,6 @@ is kept unless $\min_{k>0}\epsilon_k<(1-m)\,\epsilon_0$, with margin $m$ (`membe
 a warm network the lowest $\epsilon_k$ is kept. The pool also contains the points of a rejected
 member, which can decide the ranking of the others: members that agree at the posterior's points can
 differ there by a raised region well below the best, which a profile would show. The members from random
-weights keep the epoch of their lowest validation loss, or with `training.random_start_weights: last` the
-weights at the end of their schedule, as the warm network does.
+weights keep the weights at the end of their schedule, as the warm network does, or with
+`training.random_start_weights: best` the epoch of their lowest validation loss.
 

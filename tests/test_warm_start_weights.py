@@ -104,9 +104,21 @@ class Loop(unittest.TestCase):
             self.assertIn("Keeping the last weights", boost)                   # network 2
             self.assertNotIn("Restoring best weights", boost.split("Training derived")[0])
 
-    def test_random_weights_keep_their_best_weights_in_the_boost_phase(self):
+    def test_random_weights_keep_their_last_weights_in_the_boost_phase(self):
+        """training.random_start_weights: last, the default since 23 December 2026."""
         with tempfile.TemporaryDirectory() as tmp:
             said = self.run_client(Path(tmp), warm_start=False)
+            self.assertNotIn("Warm start: inherited", said)
+            loop, boost = said.split("--- Iteration 2/")
+            self.assertNotIn("Keeping the last weights", loop)                 # the ordinary loop: the best epoch
+            self.assertGreaterEqual(loop.count("Restoring best weights"), 2)
+            self.assertIn("Random start: the last weights are kept", boost)
+            self.assertIn("Keeping the last weights", boost)
+            self.assertNotIn("Restoring best weights", boost.split("Training derived")[0])
+
+    def test_random_weights_keep_their_best_weights_when_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = self.run_client(Path(tmp), warm_start=False, random_start_weights="best")
             self.assertNotIn("Warm start: inherited", said)
             self.assertNotIn("Keeping the last weights", said)
             self.assertIn("Restoring best weights", said.split("--- Iteration 2/")[1])

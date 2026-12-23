@@ -186,8 +186,9 @@ reproduced the MCMC's posterior mass below ω = 3 to about 0.2 percentage points
 
 In the boosts each network starts from the previous one (`training.warm_start: true`, the
 default) and keeps its last weights. This stays the
-default. With `training.warm_start: false` each network starts from random weights and keeps the
-weights with the lowest validation loss. The quadratic
+default. With `training.warm_start: false` each network starts from random weights and keeps its
+last weights too (`training.random_start_weights`, below; until 23 December 2026 it kept the weights
+with the lowest validation loss, as the runs in the table did). The quadratic
 background and the training domain fitted at the first training with boost points are kept, and
 the region is built as usual. Training takes about 1.5 times as long (52 against 35 minutes at
 120 000 points).
@@ -223,22 +224,35 @@ weights from a few networks back and compare.
 
 ### Weights kept by a training from random weights (`training.random_start_weights`, 19 November 2026)
 
-A training of the boost phase that starts from random weights keeps the epoch of its lowest validation loss
-(`random_start_weights: best`, the default), as the branches in the table did. With `last` it keeps the weights at
-the end of its schedule, as a warm-started training does. It applies to `warm_start: false`, to the first training
-after the background is fitted and to the members from random weights of `training.members`; the ordinary loop is
-unchanged. The log says "Random start: the last weights are kept" when it acts.
+A training of the boost phase that starts from random weights keeps the weights at the end of its schedule
+(`random_start_weights: last`, the default since 23 December 2026), as a warm-started training does. With `best` it
+keeps the epoch of its lowest validation loss, as it did before and as the branches in the table above did. The
+setting applies to `warm_start: false`, to the first training after the background is fitted and to the members
+from random weights of `training.members`; the ordinary loop is unchanged. The log says "Random start: the last
+weights are kept" when it acts.
 
-The lowest validation loss is a poor guide to the error at the posterior, and which choice is better depends on the
-likelihood:
+The lowest validation loss is a poor guide to the error at the posterior. The first training of the boosts is the
+case every run has: it starts from random weights with the design points in its set, and its validation loss is
+then mostly the misfit of the held-out design points. That loss is flat and noisy from about epoch 100 on, while
+the fit near the posterior keeps improving, so that its lowest value often falls early:
 
-| network trained again from random weights | best epoch | last weights | warm-started network |
+| training from random weights | best epoch | last weights | |
 |---|---|---|---|
+| first boost training of four real runs replayed on the runs' own points (Euclid with 44, 45 and 47 parameters, Planck with 49), two seeds each: scatter at the runs' true values | all 8 kept an epoch between 111 and 333 of 511 to 693: 1.17, 0.96; 0.94, 0.71; 1.53, 1.90; 0.75, 0.98 | 0.42, 0.42; 0.44, 0.37; 0.70, 0.78; 0.33, 0.35 | the runs' own first boost networks, which had kept their last or a late epoch: 0.39, 0.48, 0.77, 0.34 |
+| the same replays continued through the runs' boosts, one seed each (the replays' warm-started trainings without the `training.weight_decay` the runs had) | 1.02 to 1.10 times the last-weights sequence at the second network, 1.01 to 1.10 at the third, 0.97 to 1.05 from the fifth on | | an early epoch is repaired by the next warm-started training |
+| first boost networks of real runs with 49 parameters, at true values | 0.67 to 1.29 in the four runs that kept an epoch 192 to 230 of about 600 | 0.31, 0.34 in the two that kept their last epoch | of the 55 first boost trainings of the runs since 12 December 2026, 19 kept an epoch more than 50 before the end |
+| the same replay on eight other real runs (15 to 82 parameters) | the last epoch, or one within a tenth of it | the same network | no difference |
 | Euclid network truth (44 parameters), networks 18, 24, 35, two seeds each: scatter at posterior points | 2 of 6 kept epoch 159 or 79, twice the error | all 6 within 3-10% of the warm-started run | |
-| analytic egg-box (22 parameters, a comb of 10 x 10 peaks in two that the networks had not resolved), network 7, two seeds: error along the 20 Gaussian directions | 0.29, 0.31 (epochs 131, 101) | 0.38, 0.53 (epochs 454, 488) | 2.11 |
+| analytic egg-box (22 parameters, a comb of 10 x 10 peaks in two that the networks had not resolved), network 7, two seeds: error along the 20 Gaussian directions | 0.29, 0.31 (epochs 131, 101) | 0.38, 0.53 (epochs 454, 488) | warm-started network 2.11 |
 
-On the egg-box the early epoch had not yet fitted the unresolved comb as noise, which the warm-started network had
-done along the Gaussian directions. Opt-in until branches of whole runs have measured it.
+About four first boost trainings in ten kept an epoch well before the end. Where it fell in the first two fifths
+of the schedule the network had two to four times the error of the last weights, and nearer the end it cost
+little. With the last weights the second boost is drawn from the better network; the error of the last network is
+unchanged, since the following warm-started trainings repair an early epoch. The replays keep the runs' own boost points, so what the better first network
+does to the points drawn was not measured. The one case measured the other way is the egg-box: there the early
+epoch had not yet fitted the unresolved comb as noise, which the warm-started network had done along the Gaussian
+directions. For such a likelihood set `random_start_weights: best`, or give one member `best` in
+`training.member_settings` and let the pilot choose.
 
 ## Optional posterior density filter
 

@@ -6,8 +6,8 @@ network when `training.warm_start` is on, the default). K - 1 members are traine
 weights, each with its own seed, on ranks that would otherwise wait for the next evaluation: during
 a training only rank 0 works, and on a cluster the other ranks' cores are idle for the whole of it.
 Members left over when the run has fewer ranks than members are trained on rank 0 after its own
-network. The members from random weights keep the epoch of their lowest validation loss, or their
-last weights with `training.random_start_weights: last` ([boost.md](boost.md)).
+network. The members from random weights keep their last weights, or the epoch of their lowest
+validation loss with `training.random_start_weights: best` ([boost.md](boost.md)).
 
 It is a feature of the boosts. The members act from the first training on boost points (the
 network after the boosts' start, `acquisition.boost.start_iteration` or the hand-over of
@@ -331,7 +331,7 @@ extra wall time when the settings cost about the same. Opt-in: without the key e
 training:
   members: 6
   member_pilot: 100                  # needed: the choice is by true evaluations
-  random_start_weights: last
+  random_start_weights: last         # the default since 23 December 2026
   member_settings:                   # cycled over members 1 .. K - 1: here 1 R, 2 H, 3 H+P, 4 SA, 5 W
     - {}                                                   # R: the run's own settings
     - {lr_hold: 226, lr_patience: 25}                      # H: the rate held 226 epochs, then a 25-epoch staircase
