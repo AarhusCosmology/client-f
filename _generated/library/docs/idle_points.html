@@ -1,0 +1,1068 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" data-theme="light">
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Points for the idle ranks (acquisition.idle_points) &#8212; CLiENT documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "light";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=8878045cc6db502f8baf" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=8878045cc6db502f8baf" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/client.css?v=e5c9059d" />
+  
+  <!-- So that users can add custom icons -->
+  <script src="../../../_static/scripts/fontawesome.js?digest=8878045cc6db502f8baf"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=8878045cc6db502f8baf" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=8878045cc6db502f8baf" />
+
+    <script src="../../../_static/documentation_options.js?v=67288590"></script>
+    <script src="../../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../_static/copybutton.js?v=f281be69"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_generated/library/docs/idle_points';</script>
+    <link rel="canonical" href="https://aarhuscosmology.github.io/client-f/_generated/library/docs/idle_points.html" />
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="Injection: fitting the quadratic to the points near the best" href="injection_window.html" />
+    <link rel="prev" title="Hybrid profile optimisers" href="hybrid_optimisers.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="6990de5" />
+    <meta name="docbuild:last-update" content="Dec 25, 2026"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="light">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+<aside class="bd-header-announcement" aria-label="Announcement">
+  <div class="bd-header-announcement__content">Manual · source 6990de5</div>
+</aside>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">CLiENT</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting-started.html">
+    First run
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../workflow.html">
+    Training and boosting
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../inference.html">
+    Inference workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../configuration.html">
+    Configuration and defaults
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../methods.html">
+    Scientific methods
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button"
+                data-bs-toggle="dropdown" aria-expanded="false"
+                aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../examples/index.html">
+    Worked examples
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../validation.html">
+    Validation and limitations
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../cluster.html">
+    Real likelihoods on a cluster
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../release-notes.html">
+    Release overview
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../reference/configuration.html">
+    Configuration fields
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../developer.html">
+    Developer guide
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../../../library.html">
+    Guides and reports
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../maintenance.html">
+    Building and maintaining the manual
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-external" href="https://aarhuscosmology.github.io/CLASSpp/">
+    CLASS++
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+
+<button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button pst-js-only" aria-label="Color mode" data-bs-title="Color mode"  data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <i class="theme-switch fa-solid fa-sun                fa-lg" data-mode="light" title="Light"></i>
+  <i class="theme-switch fa-solid fa-moon               fa-lg" data-mode="dark"  title="Dark"></i>
+  <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"  title="System Settings"></i>
+</button></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/AarhusCosmology/client-f" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting-started.html">
+    First run
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../workflow.html">
+    Training and boosting
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../inference.html">
+    Inference workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../configuration.html">
+    Configuration and defaults
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../methods.html">
+    Scientific methods
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../examples/index.html">
+    Worked examples
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../validation.html">
+    Validation and limitations
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../cluster.html">
+    Real likelihoods on a cluster
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../release-notes.html">
+    Release overview
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../reference/configuration.html">
+    Configuration fields
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../developer.html">
+    Developer guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../../library.html">
+    Guides and reports
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../maintenance.html">
+    Building and maintaining the manual
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://aarhuscosmology.github.io/CLASSpp/">
+    CLASS++
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button pst-js-only" aria-label="Color mode" data-bs-title="Color mode"  data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <i class="theme-switch fa-solid fa-sun                fa-lg" data-mode="light" title="Light"></i>
+  <i class="theme-switch fa-solid fa-moon               fa-lg" data-mode="dark"  title="Dark"></i>
+  <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"  title="System Settings"></i>
+</button></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/AarhusCosmology/client-f" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../AGENTS.html">Contributor guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CHANGES.html">What this version adds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../PERFORMANCE.html">CLiENT speed and memory changes</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">CLiENT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../UPGRADING.html">Moving from the first CLiENT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="PROFILES_AND_EVIDENCE.html">Profile likelihoods and Bayesian evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html">CLiENT documentation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="audit_optima.html">Auditing the network’s optima</a></li>
+<li class="toctree-l1"><a class="reference internal" href="augment_training.html">Adding profile points to a run’s training set</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost.html">Boost: training points from the posterior itself</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_background_region.html">Boost with a quadratic background and a region</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_hmc.html">HMC for the modes’ chains (opt-in, prototype)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_modes_mixing.html">Boost: deciding the modes by measured mixing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_real_lcdm.html">The loop with boosts on a real likelihood: ΛCDM, Planck + DESI</a></li>
+<li class="toctree-l1"><a class="reference internal" href="combine.html">Domain splitting: <code class="docutils literal notranslate"><span class="pre">client.py</span> <span class="pre">combine</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="create_profiles.html">Create profiles from a saved CLiENT iteration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="create_profiles_2d.html">One two-dimensional profile per run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="derived_parameters.html">Derived parameters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="evidence.html">Bayesian evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="export.html">Exporting a network: <code class="docutils literal notranslate"><span class="pre">client.py</span> <span class="pre">export</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="fast_slow.html">Fast/slow clusters (<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="hybrid_optimisers.html">Hybrid profile optimisers</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Points for the idle ranks (<code class="docutils literal notranslate"><span class="pre">acquisition.idle_points</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="injection_window.html">Injection: fitting the quadratic to the points near the best</a></li>
+<li class="toctree-l1"><a class="reference internal" href="members.html">Several trainings per network (<code class="docutils literal notranslate"><span class="pre">training.members</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="posterior_density_boost.html">Density-filtered posterior boosts</a></li>
+<li class="toctree-l1"><a class="reference internal" href="run_files.html">A run’s files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="run_recovery.html">Continuing and recovering a run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="target_tail.html">The far tail of the training targets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tempered_convergence.html">Convergence of the ordinary loop: the error at the tempered batch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hpc/README.html">Real likelihoods on a cluster</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../../../library.html" class="nav-link">Guides and reports</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Points for the idle ranks (<code class="docutils literal notranslate"><span class="pre">acquisition.idle_points</span></code>)</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Maintained source: <a class="reference external" href="https://github.com/AarhusCosmology/client-f/blob/6990de5050b18b85b768da10aebe2ddadf2f43a8/docs/idle_points.md">docs/idle_points.md</a>. Measurements keep their original settings; consult the <a class="reference internal" href="../../../configuration.html"><span class="std std-doc">current defaults</span></a> before starting a new run.</p>
+</div>
+<section class="tex2jax_ignore mathjax_ignore" id="points-for-the-idle-ranks-acquisition-idle-points">
+<h1>Points for the idle ranks (<code class="docutils literal notranslate"><span class="pre">acquisition.idle_points</span></code>)<a class="headerlink" href="#points-for-the-idle-ranks-acquisition-idle-points" title="Link to this heading">#</a></h1>
+<p><strong>Status, 19 December 2026.</strong> Opt-in, in the boosts only, and for runs that train one network per iteration
+(<code class="docutils literal notranslate"><span class="pre">training.members</span></code> 1). In the boosts what it saves is the evaluation of a boost, and with fast/slow clusters and
+ranks bound to sockets that is a small part of a boost network’s time: in the third test (below) about 6 of 41
+minutes per Planck boost network, 6 to 7% of a whole run, and 2 to 3% in SINU, at the same accuracy at the first
+boosts. It pays where a boost’s true calls are slow beside the training, as in SIDR+DRMD (about 17% of a run
+expected, not run in this design). With <code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow.outer</span></code> the extras are clusters of clusters as the
+batches are [C], not yet run on a real likelihood. Tags: [M] measured for this note, [P] measured earlier and not
+repeated, [C] the code says so.</p>
+<p><strong>In the boosts only (Steen, 19 December 2026).</strong> No extras are drawn beside a tempered batch: in the tempered phase
+the posterior still moves from network to network, and the hand-over to the boosts is decided on the error at the
+network’s own picks. The setting needs <code class="docutils literal notranslate"><span class="pre">acquisition.boost</span></code>, and refuses <code class="docutils literal notranslate"><span class="pre">training.members</span></code> above 1, whose members
+train on the ranks that would evaluate the extras. The first boost draws all its points, and <code class="docutils literal notranslate"><span class="pre">after</span></code> keeps the extras
+out of more of the first boosts. With <code class="docutils literal notranslate"><span class="pre">boost.density_filter</span></code> the extras come out of the boost’s filter (below). The
+first two tests (15 and 18 December) ran earlier designs, with extras in the tempered phase too and unfiltered boost
+extras; the third (19 December) ran this one.</p>
+<section id="what-it-is-for">
+<h2>What it is for<a class="headerlink" href="#what-it-is-for" title="Link to this heading">#</a></h2>
+<p>Between two batches rank 0 works alone: it trains the next network, builds the region, samples and draws the next
+batch. In the calendar runs that took 25 to 37% of the wall time, with 47 of 48 ranks waiting [P]
+(client_calendar_runs.md, item 3). Rank 0’s training uses 8 threads: 8 train about twice as fast as 1 and 48 are
+slower than 8 (hpc/submit_client.sh) [P], so the other cores of its node and every core of the other nodes are
+free.</p>
+<p>Replayed on the calendar runs, those cores could have evaluated, in the gaps, 63% of the core-time the batches
+took [M]: per run the median gap holds 55 to 113% of a batch’s evaluations, 50% in SIDR and 29% in door 18, whose
+gaps are short beside its batches and filled by slow audit calls (free_points.py in the probe below).</p>
+</section>
+<section id="the-first-test-15-december-2026">
+<h2>The first test (15 December 2026)<a class="headerlink" href="#the-first-test-15-december-2026" title="Link to this heading">#</a></h2>
+<p>Three runs with the standard settings of 13 December (Planck 49 parameters, SINU, SIDR+DRMD), each twice at the same
+time on q40 nodes from the same copy of the branch (0606065): without the setting, and with the first design, in
+which the extras (up to 1.5 batches) joined the next batch, and in the boosts counted against the next boost down to
+half of every mode’s draws [M]:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>hours to the tenth boost, without -&gt; with</p></th>
+<th class="head"><p>scatter at the tenth boost</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>SINU, 1 node</p></td>
+<td><p>9.25 -&gt; 15.1</p></td>
+<td><p>0.041 -&gt; 0.036</p></td>
+</tr>
+<tr class="row-odd"><td><p>Planck 49, 1 node</p></td>
+<td><p>17.8 -&gt; 30.0</p></td>
+<td><p>0.22 -&gt; 0.13</p></td>
+</tr>
+<tr class="row-even"><td><p>SIDR+DRMD, 2 nodes</p></td>
+<td><p>28.4 -&gt; 37.4</p></td>
+<td><p>0.099 -&gt; 0.050</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>The gap is not fixed.</strong> Rank 0’s time per network grows with the training set: the network trains 400 epochs on
+every point in the boosts, and the derived-parameter emulator is retrained on every point every iteration. The
+extras made the training set 1.7 to 2.1 times as large, and the gaps they fill grew with it.</p></li>
+<li><p><strong>A loaded socket slows rank 0.</strong> Rank 0’s training took 12 to 14 ms per step while 32 ranks of its node evaluated
+extras and 8 to 9 ms once they were done, in all three runs; its sampler, mostly serial, 1.3 to 1.4 times as long.
+A slower core, not too few cores: most likely the turbo clock of a fully loaded socket (a Xeon Gold 6230 turbos to
+3.9 GHz on one core and about 2.5 to 2.8 GHz on all twenty), or its cache and memory bandwidth.</p></li>
+<li><p><strong>The extras bought accuracy at the price of time.</strong> At the same wall time the scatter at the boosts was the same
+in SINU and Planck and about 15% lower in SIDR after 25 hours. ln Z agreed in all three, and the boosts with half
+their draws from the network before showed nothing amiss.</p></li>
+</ul>
+<p>So the test answered neither question it was for: what an older point is worth beside a fresh one, and what the gaps
+give when they cost the training nothing. The design below asks both (Thomas, 17 December 2026).</p>
+</section>
+<section id="what-it-does">
+<h2>What it does<a class="headerlink" href="#what-it-does" title="Link to this heading">#</a></h2>
+<ol class="arabic simple">
+<li><p><strong>Every batch and boost holds the points it would hold without the setting.</strong> The extras evaluated in the gap
+before a batch take the place of as many of its own points: the batch draws only the rest. No share of a batch is
+kept for fresh points; with fast likelihoods the gap can evaluate all of it.</p></li>
+<li><p><strong>The extras are collected first.</strong> At the start of an acquisition every rank collects (<code class="docutils literal notranslate"><span class="pre">idle_points.collect</span></code>);
+rank 0 adds the extras it counts to the training set, and then draws the boost, so the boost’s density filter
+(where <code class="docutils literal notranslate"><span class="pre">density_filter</span></code> is on) sees them and places the fresh points around them. Only whole clusters of
+<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code> count; a cluster cut off by the collection is dropped. Where a boost finds no mode and the
+iteration acquires a tempered batch instead, the extras of the boost before stay in the training set and take the
+place of none of the tempered batch’s points, which draws all of them; nothing is drawn beside it.</p></li>
+<li><p><strong>The extras are drawn beside the boost</strong>, from the same network, at most <code class="docutils literal notranslate"><span class="pre">share</span></code> times the next boost; none
+beside a tempered batch, and none beside the first <code class="docutils literal notranslate"><span class="pre">after</span></code> boosts:</p>
+<ul class="simple">
+<li><p>with <code class="docutils literal notranslate"><span class="pre">density_filter</span></code>: out of the boost’s filter, after the boost’s own points, as one weighted draw without
+replacement from the pool points it did not take, with the weights it would give the next point
+(<code class="docutils literal notranslate"><span class="pre">dataset/posterior_boost.py</span></code>, <code class="docutils literal notranslate"><span class="pre">select_posterior_boost(extra=)</span></code>, through <code class="docutils literal notranslate"><span class="pre">select_points(extra=)</span></code>); the pool is
+the one the whole boost would have, however many points the boost itself takes. The extras see the training set
+and the boost’s own points, not each other;</p></li>
+<li><p>without it: rows of the modes’ chains, in the boost’s shares of the modes (<code class="docutils literal notranslate"><span class="pre">dataset/boost.py</span></code>,
+<code class="docutils literal notranslate"><span class="pre">draw_boost(extra=)</span></code>);</p></li>
+<li><p>with <code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code> the extras are clusters as the boost is (<code class="docutils literal notranslate"><span class="pre">boost_k</span></code>), with generators of their own.</p></li>
+</ul>
+</li>
+<li><p>After the batch is evaluated rank 0 hands the extras out (<code class="docutils literal notranslate"><span class="pre">utils/idle_points.py</span></code>), shuffled in whole clusters so
+that a gap that does not reach all of them leaves out none of the modes more than the others, in contiguous slices
+cut between clusters, and only to ranks off its own socket (<code class="docutils literal notranslate"><span class="pre">keep_cores:</span> <span class="pre">socket</span></code>, below).</p></li>
+<li><p>A rank evaluates its extras one by one whenever it waits for rank 0 (<code class="docutils literal notranslate"><span class="pre">utils/mpi_utils._idle_wait_for_master</span></code>: the
+wait of <code class="docutils literal notranslate"><span class="pre">bcast_idle</span></code>, at the start of every batch and audit and before every decision rank 0 broadcasts). It looks
+for rank 0’s message between two points, so a broadcast waits at most for the point in hand.</p></li>
+<li><p><strong>The reports.</strong></p>
+<ul class="simple">
+<li><p>A tempered network’s error, which decides the hand-over to the boosts, is taken at its own batch only: there
+are no extras in the tempered phase.</p></li>
+<li><p>A boost’s report (the network’s error at its boost, the corrected weights of the modes, ln Z with the true
+values) stands on the network’s own draws: the fresh points of its boost and its extras, which are posterior
+draws of the same network and are evaluated in the next gap. It is written at the boost with the fresh points
+and written again, complete, at the next batch (<code class="docutils literal notranslate"><span class="pre">boost_it_N.json</span></code> says how many of each it stands on). With
+<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow.boost_k</span></code> an extra keeps the cluster it was drawn in, whole or cut off by the gap, as
+the unit of the error of ln Z (<a class="reference internal" href="boost.html"><span class="std std-doc">boost.md</span></a>, “The evidence”). Beside
+the last boost only as many extras are drawn as it lacked fresh points, for its report: they are collected after
+the loop and join no training set.</p></li>
+</ul>
+</li>
+<li><p>Their calls are journalled under the stage <code class="docutils literal notranslate"><span class="pre">idle/itN</span></code>, N the network that drew them;
+<code class="docutils literal notranslate"><span class="pre">RUN/idle_points/idle_it_N.json</span></code> records how many were handed out, evaluated, counted and added, per rank.</p></li>
+</ol>
+<p>So in the boosts network N + 1 is trained on the points of boost N less as many as the gap gave, and those are
+network N - 1’s: a point is at most one network older than it would be without the setting. What the setting saves is the
+evaluation of those points in the batch; what it costs is their age.</p>
+</section>
+<section id="where-the-extras-are-evaluated">
+<h2>Where the extras are evaluated<a class="headerlink" href="#where-the-extras-are-evaluated" title="Link to this heading">#</a></h2>
+<p>Rank 0 trains on the socket it runs on, and the extras must not load it: with <code class="docutils literal notranslate"><span class="pre">keep_cores:</span> <span class="pre">socket</span></code> (the default) the
+ranks on rank 0’s socket get none, and the other socket of its node and every other node do. That takes ranks bound
+to sockets. <code class="docutils literal notranslate"><span class="pre">hpc/submit_client.sh</span></code> starts its ranks unbound unless <code class="docutils literal notranslate"><span class="pre">MPI_LAUNCHER</span></code> names another launch:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">MPI_LAUNCHER</span><span class="o">=</span><span class="s2">"mpirun --map-by core --bind-to socket"</span><span class="w"> </span>sbatch<span class="w"> </span>submit_client.sh<span class="w"> </span>&lt;RUN&gt;
+<span class="c1"># ranks 0-19 on socket 0 and 20-39 on socket 1 of a q40 node</span>
+</pre></div>
+</div>
+<p>Each rank may run anywhere on its socket, so rank 0’s TensorFlow threads have the 20 cores of its socket, 19 of them
+held by waiting ranks that sleep, and a batch still runs one rank per core. Every rank reads its CPUs
+(<code class="docutils literal notranslate"><span class="pre">os.sched_getaffinity</span></code>) and their sockets (<code class="docutils literal notranslate"><span class="pre">/sys/devices/system/cpu/cpuN/topology/physical_package_id</span></code>) once, and
+<code class="docutils literal notranslate"><span class="pre">setup</span></code> stops the run if a rank of rank 0’s node may run on more than one socket: it would move onto rank 0’s socket
+whenever a core there is free. On a q40 node 20 of 40 ranks get extras, on two q40 nodes 60 of 80.
+A socket probe (<code class="docutils literal notranslate"><span class="pre">socket_probe.py</span></code>, Thomas’s copy of the kit, not in ClientCluster) measured the training beside unbound evaluating
+ranks and beside ranks bound to the other socket: 1.44 and 1.01 times as long as beside sleeping ones on a q40 node,
+1.30 and 1.00 on a q48 node [P] (17 December).</p>
+</section>
+<section id="settings">
+<h2>Settings<a class="headerlink" href="#settings" title="Link to this heading">#</a></h2>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">acquisition</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">idle_points</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">share</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.0</span><span class="w">          </span><span class="c1"># at most this share of a boost comes from the network before (0 &lt; share &lt;= 1)</span>
+<span class="w">    </span><span class="nt">after</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">            </span><span class="c1"># no extras beside the first this many boosts (the first boost never takes any)</span>
+<span class="w">    </span><span class="nt">keep_cores</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">socket</span><span class="w">  </span><span class="c1"># socket: no extras on rank 0's socket (ranks bound to sockets); or an integer: the first</span>
+<span class="w">                        </span><span class="c1"># this many ranks of rank 0's node, rank 0 included; auto: TF_NUM_INTRAOP_THREADS, else 8</span>
+</pre></div>
+</div>
+<p>It needs <code class="docutils literal notranslate"><span class="pre">acquisition.boost</span></code> (refused otherwise). Without the key nothing changes, under MPI too: no extras are drawn, the generators of the batch are not touched,
+the batch is drawn and evaluated as before, and <code class="docutils literal notranslate"><span class="pre">_idle_wait_for_master</span></code> sleeps as before. Not with
+<code class="docutils literal notranslate"><span class="pre">training.members</span></code> above 1 (refused): the members train on the ranks that would evaluate the extras. With
+<code class="docutils literal notranslate"><span class="pre">acquisition.audit.search_ranks</span></code> the audit’s searches go to ranks 1, 2, … in order; ranks off rank 0’s socket that
+take part may be in the middle of an extra when a search comes, and the search waits for it (one true call). Keep
+<code class="docutils literal notranslate"><span class="pre">search_ranks</span></code> within rank 0’s socket. With <code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow.outer</span></code> the extras are clusters of clusters as the
+batch’s are, and a collection counts them in whole ones. Extras of a
+stop by the convergence are dropped when the loop ends; their calls stay in the journal. A run continued from where
+it stopped has no extras out: its first batch draws all its points, and the report of the boost before it stays the
+one on its fresh points. Where the extras had taken the place of all of them, that boost has no report
+(<code class="docutils literal notranslate"><span class="pre">boost_it_N.json</span></code> and <code class="docutils literal notranslate"><span class="pre">.csv</span></code>), and the region and the evidence tables go on without it.</p>
+<ul class="simple">
+<li><p><strong>Not reproducible with a fixed <code class="docutils literal notranslate"><span class="pre">seed</span></code>.</strong> How many extras a gap evaluates depends on its timing, so the fresh
+points of a boost, and everything after them, differ between two runs with the same seed.</p></li>
+<li><p><strong>The region one network later.</strong> With <code class="docutils literal notranslate"><span class="pre">boost.region</span></code> the region of network N + 1 is built from the boosts’ points
+in the training set; where the gap covered boost N, those are the extras of network N - 1, and boost N’s own draws
+join at the next batch.</p></li>
+<li><p><strong>The record.</strong> <code class="docutils literal notranslate"><span class="pre">metrics.json</span></code> counts the extras of an acquisition apart from the batch’s own points: <code class="docutils literal notranslate"><span class="pre">idle_evaluated</span></code>
+(evaluated in the gap before it) and <code class="docutils literal notranslate"><span class="pre">idle_added</span></code> (taking the place of points of the batch), while <code class="docutils literal notranslate"><span class="pre">n_evaluated</span></code> and
+<code class="docutils literal notranslate"><span class="pre">n_added</span></code> are the batch’s own and <code class="docutils literal notranslate"><span class="pre">dataset_size</span></code> holds both; <code class="docutils literal notranslate"><span class="pre">metrics.md</span></code> adds a column. The fast/slow record of a
+boost (<code class="docutils literal notranslate"><span class="pre">fast_slow/boost_it_N.json</span></code>) counts its fresh points only. <code class="docutils literal notranslate"><span class="pre">idle_it_N.json</span></code> has the extras per rank and how
+long rank 0 waited for the ranks’ points in hand (<code class="docutils literal notranslate"><span class="pre">waited</span></code>: the sum, over the calls to the ranks that found one in
+the middle of a point, of the longest such point; <code class="docutils literal notranslate"><span class="pre">longest_wait</span></code> the longest). In SIDR one call can take 91 s.</p></li>
+</ul>
+</section>
+<section id="alternatives-considered">
+<h2>Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><strong>The extras on top of the batch</strong> (the first design, 15 December): no network has fewer fresh points, but every
+network has more points, and rank 0’s work grows with them (above). The design above keeps the training set as it
+would be.</p></li>
+<li><p><strong>At least half of every mode’s draws fresh</strong> (the first design’s limit in the boosts), so that a boost’s report
+stood on fresh points. A boost’s report now stands on its own draws, half of them evaluated a gap later, and the
+limit would halve what the gaps can give where they can give a whole batch.</p></li>
+<li><p><strong>Replacing a random share of a drawn batch</strong> (collecting after the batch is drawn): the batch’s density filter
+would not see the extras, and the fresh points would crowd where the extras already are.</p></li>
+<li><p><strong>Training before the batch is complete</strong> (start network N + 1 at 80% of batch N and give it the rest later).
+Replayed with a dispatcher that withdraws ranks 0 to 7 at the threshold, it saved 12.0% of the wall time at 80%
+and 7.6% at 90% over the calendar runs [M]. With the chunked schedule the late points are not a random share:
+SINU’s batches list the modes one after the other, and 36% of the dominant mode’s points came back in the last 20%
+against 7% of the other mode’s [M].</p></li>
+<li><p><strong>One queue for every true evaluation</strong>, fresh work first, with extras filling the rest. It would also remove the
+idle tail of every batch (3.6% of the wall time over the calendar runs, 8.9% in SINU and 9.5% in door 18 [M]), but
+it changes the dispatch of every batch, and rank 0 would have to dispatch while it trains.</p></li>
+</ul>
+</section>
+<section id="the-second-test-18-december-2026">
+<h2>The second test (18 December 2026)<a class="headerlink" href="#the-second-test-18-december-2026" title="Link to this heading">#</a></h2>
+<p>The same three runs, each twice at the same time on q48 nodes from the same copy of the branch (d877662), both
+launched with <code class="docutils literal notranslate"><span class="pre">mpirun</span> <span class="pre">--map-by</span> <span class="pre">core</span> <span class="pre">--bind-to</span> <span class="pre">socket</span></code>, with <code class="docutils literal notranslate"><span class="pre">idle_points:</span> <span class="pre">{}</span></code> (share 1, keep_cores socket) and without
+[M]:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>hand-over, h</p></th>
+<th class="head"><p>tenth boost, h</p></th>
+<th class="head"><p>scatter at the tenth boost</p></th>
+<th class="head"><p>ln Z</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>SINU, 1 node, without</p></td>
+<td><p>2.54 (8 networks)</p></td>
+<td><p>6.35</p></td>
+<td><p>0.041</p></td>
+<td><p>-5341.526 +- 0.004</p></td>
+</tr>
+<tr class="row-odd"><td><p>SINU, with</p></td>
+<td><p>2.57 (10 networks)</p></td>
+<td><p>6.79</p></td>
+<td><p>0.044</p></td>
+<td><p>-5341.533 +- 0.003</p></td>
+</tr>
+<tr class="row-even"><td><p>Planck 49, 1 node, without</p></td>
+<td><p>4.47 (8)</p></td>
+<td><p>10.2</p></td>
+<td><p>0.142</p></td>
+<td><p>-15656.260 +- 0.011</p></td>
+</tr>
+<tr class="row-odd"><td><p>Planck 49, with</p></td>
+<td><p>3.40 (8)</p></td>
+<td><p>8.52</p></td>
+<td><p>0.145</p></td>
+<td><p>-15656.256 +- 0.011</p></td>
+</tr>
+<tr class="row-even"><td><p>SIDR+DRMD, 2 nodes, without</p></td>
+<td><p>6.42 (4)</p></td>
+<td><p>19.0</p></td>
+<td><p>0.099</p></td>
+<td><p>-2932.409 +- 0.021</p></td>
+</tr>
+<tr class="row-odd"><td><p>SIDR+DRMD, with</p></td>
+<td><p>5.74 (4)</p></td>
+<td><p>15.0</p></td>
+<td><p>0.106</p></td>
+<td><p>-2932.445 +- 0.022</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>No contention.</strong> Rank 0’s training took 6 ms per step in both arms, in the tempered networks and in the boosts, in
+all three runs; in the first test 12 to 14 beside the extras. A network had as many points in both arms, within 0.2%
+(Planck, SIDR).</p></li>
+<li><p><strong>The time saved is the batches’ evaluation.</strong> Per boost network, Planck’s acquisition took 1.4 minutes in place of 6
+and SIDR’s 15 in place of 41 (medians); per tempered network 6 to 11 in place of 16 (Planck) and 46 to 55 in place of
+67 to 72 (SIDR). The gaps gave whole boosts in SINU and Planck and 59 to 87% of one in SIDR; of the tempered batches
+every point in SINU, 36 to 74% in Planck, 21 to 36% in SIDR.</p></li>
+<li><p><strong>SINU’s loss is the hand-over.</strong> Its run with the setting handed over after 10 tempered networks, without it after 8,
+so every boost network trained on 16 000 points more. The five SINU runs of 13 to 18 December, with and without either
+design, handed over after 7, 8, 8, 10 and 11 networks: the spread of the criterion, not the setting. Its true calls
+are cheap: a boost’s took 3 of about 22 minutes of a network, so the setting can save SINU at most about 5%.</p></li>
+<li><p><strong>Accuracy.</strong> The boosts’ scatter, network by network, agreed within the spread between runs: two SIDR runs without
+the setting (13 and 18 December) reached 0.074 and 0.099 at the tenth boost. Planck’s networks with the setting were 1
+to 12% less accurate at all eight boosts from the third on, about 6% on average, close to the 4 to 5% a calendar
+network lost when retrained without a fifth of its last batch (<code class="docutils literal notranslate"><span class="pre">retrain.py</span></code>); less than half a boost. At the same wall
+time the runs with the setting were ahead: SIDR 0.106 against 0.138 after 15 hours. ln Z agreed within 1.4 sigma.</p></li>
+<li><p><strong>What the age costs.</strong> In SINU a network (the second boost’s) found a mode the truth does not have, 84 higher in ln L
+than the truth there and holding all of the network’s weight. Its own points correct such a mode one network later;
+with the setting the next network trains on the extras of the network before, and the mode lived for two networks
+(scatter 40 at the second and third boosts) before it was gone at the fourth. The reports’ corrected ln Z was right.</p></li>
+<li><p><strong>Left over.</strong> In SIDR rank 0 waited up to 91 s per gap for a call in hand, one true call. The extras drawn beside the
+last tempered batch are evaluated and count for nothing at the first boost (8 000 to 10 000 calls, core-time, not wall
+time).</p></li>
+</ul>
+<p>The runs without the setting were faster than the standard runs of 13 December on the same partition, which ran unbound
+from an older CLiENT: Planck 11.2 -&gt; 10.2 hours to the tenth boost, SIDR+DRMD 20.7 -&gt; 19.0. The socket probe measured
+the quiet training 26% faster bound on a q48 node [P], so the bound launch is most of it.</p>
+</section>
+<section id="the-third-test-19-december-2026-the-boosts-only">
+<h2>The third test (19 December 2026): the boosts only<a class="headerlink" href="#the-third-test-19-december-2026-the-boosts-only" title="Link to this heading">#</a></h2>
+<p>The design above, branched at the hand-over of the standard runs of 13 and 15 December (<code class="docutils literal notranslate"><span class="pre">branch_run.py</span> <span class="pre">--at</span> <span class="pre">H</span></code>), so
+that both arms start from the same network and training set; each pair at the same time on q40 nodes from the same
+copy of the branch (5afdd41), ranks bound to sockets in both arms, 20 of 40 ranks with extras [M]. Measured at the
+first two or three boosts of each pair:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>acquisition per boost network, min</p></th>
+<th class="head"><p>time over the boosts both arms finished</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Planck 49, without -&gt; <code class="docutils literal notranslate"><span class="pre">{}</span></code></p></td>
+<td><p>7.4 -&gt; 1.7</p></td>
+<td><p>-10% (2 boosts)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Planck 49, <code class="docutils literal notranslate"><span class="pre">share:</span> <span class="pre">0.5</span></code></p></td>
+<td><p>7.4 -&gt; 4.8</p></td>
+<td><p>-4% (2)</p></td>
+</tr>
+<tr class="row-even"><td><p>Planck 49, second run, without -&gt; <code class="docutils literal notranslate"><span class="pre">{}</span></code></p></td>
+<td><p>7.3 -&gt; 1.7</p></td>
+<td><p>-11% (3)</p></td>
+</tr>
+<tr class="row-odd"><td><p>SINU, without -&gt; <code class="docutils literal notranslate"><span class="pre">{}</span></code></p></td>
+<td><p>3.5 -&gt; 2.2</p></td>
+<td><p>-2% (3)</p></td>
+</tr>
+<tr class="row-even"><td><p>SINU, second run, without -&gt; <code class="docutils literal notranslate"><span class="pre">{}</span></code></p></td>
+<td><p>3.5 -&gt; 2.1</p></td>
+<td><p>-3% (3)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>The extras gave whole boosts</strong> in both runs. The acquisition left is the boost’s cooling and draw, which also
+draws the next extras. The first boost, which takes none, gains nothing: a Planck boost network took about 41
+minutes without the setting and 35 with it, so a run with ten boosts after a tempered phase about as long gains 6
+to 7%.</p></li>
+<li><p><strong>Training beside the extras</strong> was at most half a minute (3%) slower per network.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">after:</span> <span class="pre">2</span></code></strong> gave the networks of the run without the setting at its first two boosts, error and ln Z to the last
+digit.</p></li>
+<li><p><strong>Accuracy.</strong> The error at the boosts and the corrected ln Z agreed at matched boosts within the scatter from boost
+to boost (Planck, third boost of the second run: 0.303 and 0.298; ln Z within 0.01 to 0.05).</p></li>
+<li><p><strong>Not tested here.</strong> SIDR+DRMD, where the gap rather than the boost sets the limit; and the axion run, which trains
+12 members per network and so cannot take the setting.</p></li>
+</ul>
+</section>
+<section id="how-it-is-checked">
+<h2>How it is checked<a class="headerlink" href="#how-it-is-checked" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">tests/test_idle_points.py</span></code>: the setting and its refusals (without <code class="docutils literal notranslate"><span class="pre">acquisition.boost</span></code>, with <code class="docutils literal notranslate"><span class="pre">training.members</span></code> above
+1); which ranks get extras, by count and by socket, and the refusal of unbound ranks; the batch with extras beside
+it is the one it was, point for point, and a batch that takes fewer points draws from the same pool; the boost’s
+extras out of its density filter, from the pool of the whole boost; whole clusters of a collection; the wait
+evaluates extras in place of sleeping, under their stage, and is the wait it was without them; rank 0’s wait per
+gap; the counts in <code class="docutils literal notranslate"><span class="pre">metrics.json</span></code>, and a file without them.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">tests/mpi_idle_points_smoke.py</span></code> (in <code class="docutils literal notranslate"><span class="pre">tests/run_mpi_smokes.py</span></code>), on three and four ranks: the exchange; the boosts
+with filtered extras and the tempered batches untouched; <code class="docutils literal notranslate"><span class="pre">share:</span> <span class="pre">0.5</span></code> with <code class="docutils literal notranslate"><span class="pre">after:</span> <span class="pre">1</span></code>; the loop without the
+setting; a boost that finds no mode, whose tempered batch draws all its points; a run stopped and continued;
+clustered boosts, where the theory code runs once per extra cluster as per batch cluster; and clusters of clusters
+of 12, where the toy’s stage of one parameter runs once per extra cluster of clusters.</p></li>
+</ul>
+</section>
+<section id="the-probe">
+<h2>The probe<a class="headerlink" href="#the-probe" title="Link to this heading">#</a></h2>
+<p>The replays and the retrainings behind the numbers of the calendar runs are in
+<code class="docutils literal notranslate"><span class="pre">class_claude/benchmarks/client_partial_batch/</span></code> (not in this repository): <code class="docutils literal notranslate"><span class="pre">timeline.py</span></code>, <code class="docutils literal notranslate"><span class="pre">early_sim.py</span></code>,
+<code class="docutils literal notranslate"><span class="pre">free_points.py</span></code>, <code class="docutils literal notranslate"><span class="pre">shuffle_sim.py</span></code>, <code class="docutils literal notranslate"><span class="pre">dispatch_sim.py</span></code>, <code class="docutils literal notranslate"><span class="pre">retrain.py</span></code>; the analysis of the tests is <code class="docutils literal notranslate"><span class="pre">idle_ab.py</span></code>
+(<code class="docutils literal notranslate"><span class="pre">--test</span> <span class="pre">2</span></code> for the second) and <code class="docutils literal notranslate"><span class="pre">idle_steps.py</span></code> there, and <code class="docutils literal notranslate"><span class="pre">compare_idle.py</span></code> of Thomas’s copy of the kit. The
+third test’s pairs are queued and compared by <code class="docutils literal notranslate"><span class="pre">grendel/analysis/idle_points/</span></code> of the ClientCluster kit
+(<code class="docutils literal notranslate"><span class="pre">queue_idle_points.sh</span></code>, <code class="docutils literal notranslate"><span class="pre">compare.py</span></code>).</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="hybrid_optimisers.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Hybrid profile optimisers</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="injection_window.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Injection: fitting the quadratic to the points near the best</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-it-is-for">What it is for</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-first-test-15-december-2026">The first test (15 December 2026)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-it-does">What it does</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#where-the-extras-are-evaluated">Where the extras are evaluated</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#settings">Settings</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#alternatives-considered">Alternatives considered</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-second-test-18-december-2026">The second test (18 December 2026)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-third-test-19-december-2026-the-boosts-only">The third test (19 December 2026): the boosts only</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-is-checked">How it is checked</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-probe">The probe</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+  <div role="note" aria-label="source link">
+    <h3>This Page</h3>
+    <ul class="this-page-menu">
+      <li><a href="../../../_sources/_generated/library/docs/idle_points.md.txt"
+            rel="nofollow">Show Source</a></li>
+    </ul>
+   </div></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../_static/scripts/bootstrap.js?digest=8878045cc6db502f8baf"></script>
+<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=8878045cc6db502f8baf"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2026, Aarhus Cosmology.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 8.1.3.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.16.1.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+  </body>
+</html>

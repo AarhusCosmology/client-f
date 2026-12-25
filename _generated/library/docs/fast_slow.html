@@ -1,0 +1,1106 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" data-theme="light">
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Fast/slow clusters (acquisition.fast_slow) &#8212; CLiENT documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "light";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=8878045cc6db502f8baf" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=8878045cc6db502f8baf" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/client.css?v=e5c9059d" />
+  
+  <!-- So that users can add custom icons -->
+  <script src="../../../_static/scripts/fontawesome.js?digest=8878045cc6db502f8baf"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=8878045cc6db502f8baf" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=8878045cc6db502f8baf" />
+
+    <script src="../../../_static/documentation_options.js?v=67288590"></script>
+    <script src="../../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../_static/copybutton.js?v=f281be69"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_generated/library/docs/fast_slow';</script>
+    <link rel="canonical" href="https://aarhuscosmology.github.io/client-f/_generated/library/docs/fast_slow.html" />
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="Hybrid profile optimisers" href="hybrid_optimisers.html" />
+    <link rel="prev" title="Exporting a network: client.py export" href="export.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="6990de5" />
+    <meta name="docbuild:last-update" content="Dec 25, 2026"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="light">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+<aside class="bd-header-announcement" aria-label="Announcement">
+  <div class="bd-header-announcement__content">Manual · source 6990de5</div>
+</aside>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">CLiENT</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting-started.html">
+    First run
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../workflow.html">
+    Training and boosting
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../inference.html">
+    Inference workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../configuration.html">
+    Configuration and defaults
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../methods.html">
+    Scientific methods
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button"
+                data-bs-toggle="dropdown" aria-expanded="false"
+                aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../examples/index.html">
+    Worked examples
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../validation.html">
+    Validation and limitations
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../cluster.html">
+    Real likelihoods on a cluster
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../release-notes.html">
+    Release overview
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../reference/configuration.html">
+    Configuration fields
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../developer.html">
+    Developer guide
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../../../library.html">
+    Guides and reports
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../maintenance.html">
+    Building and maintaining the manual
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-external" href="https://aarhuscosmology.github.io/CLASSpp/">
+    CLASS++
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+
+<button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button pst-js-only" aria-label="Color mode" data-bs-title="Color mode"  data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <i class="theme-switch fa-solid fa-sun                fa-lg" data-mode="light" title="Light"></i>
+  <i class="theme-switch fa-solid fa-moon               fa-lg" data-mode="dark"  title="Dark"></i>
+  <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"  title="System Settings"></i>
+</button></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/AarhusCosmology/client-f" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting-started.html">
+    First run
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../workflow.html">
+    Training and boosting
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../inference.html">
+    Inference workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../configuration.html">
+    Configuration and defaults
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../methods.html">
+    Scientific methods
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../examples/index.html">
+    Worked examples
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../validation.html">
+    Validation and limitations
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../cluster.html">
+    Real likelihoods on a cluster
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../release-notes.html">
+    Release overview
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../reference/configuration.html">
+    Configuration fields
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../developer.html">
+    Developer guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../../../library.html">
+    Guides and reports
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../maintenance.html">
+    Building and maintaining the manual
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-external" href="https://aarhuscosmology.github.io/CLASSpp/">
+    CLASS++
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button pst-js-only" aria-label="Color mode" data-bs-title="Color mode"  data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <i class="theme-switch fa-solid fa-sun                fa-lg" data-mode="light" title="Light"></i>
+  <i class="theme-switch fa-solid fa-moon               fa-lg" data-mode="dark"  title="Dark"></i>
+  <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"  title="System Settings"></i>
+</button></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/AarhusCosmology/client-f" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../AGENTS.html">Contributor guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CHANGES.html">What this version adds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../PERFORMANCE.html">CLiENT speed and memory changes</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">CLiENT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../UPGRADING.html">Moving from the first CLiENT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="PROFILES_AND_EVIDENCE.html">Profile likelihoods and Bayesian evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html">CLiENT documentation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="audit_optima.html">Auditing the network’s optima</a></li>
+<li class="toctree-l1"><a class="reference internal" href="augment_training.html">Adding profile points to a run’s training set</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost.html">Boost: training points from the posterior itself</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_background_region.html">Boost with a quadratic background and a region</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_hmc.html">HMC for the modes’ chains (opt-in, prototype)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_modes_mixing.html">Boost: deciding the modes by measured mixing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="boost_real_lcdm.html">The loop with boosts on a real likelihood: ΛCDM, Planck + DESI</a></li>
+<li class="toctree-l1"><a class="reference internal" href="combine.html">Domain splitting: <code class="docutils literal notranslate"><span class="pre">client.py</span> <span class="pre">combine</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="create_profiles.html">Create profiles from a saved CLiENT iteration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="create_profiles_2d.html">One two-dimensional profile per run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="derived_parameters.html">Derived parameters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="evidence.html">Bayesian evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="export.html">Exporting a network: <code class="docutils literal notranslate"><span class="pre">client.py</span> <span class="pre">export</span></code></a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Fast/slow clusters (<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="hybrid_optimisers.html">Hybrid profile optimisers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="idle_points.html">Points for the idle ranks (<code class="docutils literal notranslate"><span class="pre">acquisition.idle_points</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="injection_window.html">Injection: fitting the quadratic to the points near the best</a></li>
+<li class="toctree-l1"><a class="reference internal" href="members.html">Several trainings per network (<code class="docutils literal notranslate"><span class="pre">training.members</span></code>)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="posterior_density_boost.html">Density-filtered posterior boosts</a></li>
+<li class="toctree-l1"><a class="reference internal" href="run_files.html">A run’s files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="run_recovery.html">Continuing and recovering a run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="target_tail.html">The far tail of the training targets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tempered_convergence.html">Convergence of the ordinary loop: the error at the tempered batch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../hpc/README.html">Real likelihoods on a cluster</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../../../library.html" class="nav-link">Guides and reports</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Fast/slow clusters (<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code>)</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Maintained source: <a class="reference external" href="https://github.com/AarhusCosmology/client-f/blob/6990de5050b18b85b768da10aebe2ddadf2f43a8/docs/fast_slow.md">docs/fast_slow.md</a>. Measurements keep their original settings; consult the <a class="reference internal" href="../../../configuration.html"><span class="std std-doc">current defaults</span></a> before starting a new run.</p>
+</div>
+<section class="tex2jax_ignore mathjax_ignore" id="fast-slow-clusters-acquisition-fast-slow">
+<h1>Fast/slow clusters (<code class="docutils literal notranslate"><span class="pre">acquisition.fast_slow</span></code>)<a class="headerlink" href="#fast-slow-clusters-acquisition-fast-slow" title="Link to this heading">#</a></h1>
+<p>Opt-in, and the setting we run cosmological likelihoods with since 13 December 2026: on real likelihoods of 16 to
+152 parameters the runs with clusters reached their boosts earlier in wall time than the runs without (“On real
+likelihoods” below; “Settings for a cosmological likelihood” gives the configuration).</p>
+<section id="what-it-is-for">
+<h2>What it is for<a class="headerlink" href="#what-it-is-for" title="Link to this heading">#</a></h2>
+<p>In a real high-dimensional run a handful of parameters are cosmological and the rest are nuisance parameters of
+the likelihoods. A true evaluation that repeats the cosmology just computed on its rank skips the Boltzmann code:
+Cobaya reuses a component’s result when its inputs are the very numbers of one of its last three calls. CLiENT’s
+batches never repeat a cosmology, so every true evaluation of a run is a full one.</p>
+<p>With this setting a tempered batch is made of clusters: one point chosen as before, and k - 1 further points with
+its slow coordinates and other fast coordinates. With rho the cost of such a repeat in units of a full
+evaluation, a batch of M clusters costs M (1 + (k - 1) rho) full evaluations and holds M k points.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">acquisition</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">n_append</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4132</span><span class="w">          </span><span class="c1"># clusters per batch: the points the density filter chooses</span>
+<span class="w">  </span><span class="nt">fast_slow</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">                  </span><span class="c1"># points per cluster, the filter's point included</span>
+<span class="w">    </span><span class="nt">slow</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">            </span><span class="c1"># or a list of parameter names</span>
+<span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">150</span><span class="w">            </span><span class="c1"># chain steps on the network between two members (default)</span>
+<span class="w">    </span><span class="nt">cost_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.05</span><span class="w">      </span><span class="c1"># rho, for the log and the record only</span>
+<span class="w">    </span><span class="nt">boost_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">            </span><span class="c1"># optional: the boosts in clusters too (default: not)</span>
+<span class="w">    </span><span class="nt">design_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">           </span><span class="c1"># optional: the initial design in clusters too (default: not)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">slow:</span> <span class="pre">auto</span></code> takes the sampled parameters that reach a theory code, from Cobaya’s own record of what each component
+depends on (<code class="docutils literal notranslate"><span class="pre">Model.sampled_dependence</span></code>; wrapper <code class="docutils literal notranslate"><span class="pre">cobaya</span></code> only). With CAMB that includes the primordial parameters:
+they keep the transfer functions, but the second stage of CAMB that they rerun was measured at half to two thirds
+of a full evaluation, so they are slow for this purpose.</p>
+</section>
+<section id="what-it-does">
+<h2>What it does<a class="headerlink" href="#what-it-does" title="Link to this heading">#</a></h2>
+<ol class="arabic simple">
+<li><p>The density filter chooses <code class="docutils literal notranslate"><span class="pre">n_append</span></code> points from the tempered chain, exactly as without the setting.</p></li>
+<li><p>Each of them becomes the first member of a cluster. The other members keep its slow coordinates, bit for bit,
+and take their fast coordinates from the network’s own tempered distribution at those slow coordinates: a Markov
+chain on the network in the fast coordinates only, <code class="docutils literal notranslate"><span class="pre">steps</span></code> steps between two members
+(<code class="docutils literal notranslate"><span class="pre">dataset/fast_slow.py</span></code>). Its proposal is a preconditioned Crank-Nicolson move about the conditional Gaussian
+of the tempered chain’s mean and covariance; the acceptance test uses the ratio of the network’s density to
+that Gaussian, so the members follow the network’s distribution whatever the Gaussian is. The step size is tuned
+over the first <code class="docutils literal notranslate"><span class="pre">steps</span></code> steps and then held.</p></li>
+<li><p>The batch of <code class="docutils literal notranslate"><span class="pre">n_append</span> <span class="pre">*</span> <span class="pre">k</span></code> points is evaluated with every cluster on one rank, its members one after the
+other, under both schedules (<code class="docutils literal notranslate"><span class="pre">utils/mpi_utils._split</span></code>): <code class="docutils literal notranslate"><span class="pre">chunked</span></code> cuts its slices between clusters, <code class="docutils literal notranslate"><span class="pre">static</span></code>
+makes a round of one cluster per rank. The members bypass the density filter.</p></li>
+<li><p>The error of the network at the batch, which the convergence reads (<code class="docutils literal notranslate"><span class="pre">tempered_batch_scatter</span></code>), is taken at the
+clusters’ first points only: the population it has always been taken over. The error at the other members is
+logged beside it and written, with the chain’s acceptance and the cost, to <code class="docutils literal notranslate"><span class="pre">RUN/fast_slow/batch_it_N.json</span></code>.</p></li>
+</ol>
+<p>Boost iterations and the design are clustered only with <code class="docutils literal notranslate"><span class="pre">boost_k</span></code> and <code class="docutils literal notranslate"><span class="pre">design_k</span></code> (next section); injected points
+never.</p>
+</section>
+<section id="the-boosts-and-the-design-boost-k-design-k">
+<h2>The boosts and the design (<code class="docutils literal notranslate"><span class="pre">boost_k</span></code>, <code class="docutils literal notranslate"><span class="pre">design_k</span></code>)<a class="headerlink" href="#the-boosts-and-the-design-boost-k-design-k" title="Link to this heading">#</a></h2>
+<p>Both are off unless named, and each has its own cluster size.</p>
+<ul class="simple">
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">boost_k</span></code>.</strong> A boost’s <code class="docutils literal notranslate"><span class="pre">acquisition.boost.n</span></code> points become <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">/</span> <span class="pre">boost_k</span></code> posterior points, drawn as before
+(the modes, the balance floor, the density filter), each the first of a cluster of <code class="docutils literal notranslate"><span class="pre">boost_k</span></code>. The other members
+come from the network’s posterior at their first point’s slow coordinates (T = 1), by the same chain as in a
+tempered batch, about the conditional Gaussian of their own mode’s samples. The boost holds the same number of
+training points and costs <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">/</span> <span class="pre">boost_k</span> <span class="pre">*</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">(boost_k</span> <span class="pre">-</span> <span class="pre">1)</span> <span class="pre">rho)</span></code> full evaluations. A member carries its first
+point’s mode label; <code class="docutils literal notranslate"><span class="pre">RUN/boost/boost_it_N.csv</span></code> holds every point, a cluster’s on consecutive rows, and
+<code class="docutils literal notranslate"><span class="pre">RUN/fast_slow/boost_it_N.json</span></code> the chains’ mixing and the cost. A clustered boost gives no unweighted evidence
+correction (its points are not independent draws), as a filtered one gives none. Its ln Z with the true values is
+given, and the error of that correction is taken over the clusters, not over the points, since the network’s
+error is correlated within a cluster: 1.0 to 1.9 times the error over the points in the real runs
+(<a class="reference internal" href="boost.html"><span class="std std-doc">boost.md</span></a>, “The evidence”).</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">design_k</span></code>.</strong> The design’s <code class="docutils literal notranslate"><span class="pre">prior.n_samples</span></code> points (a multiple of <code class="docutils literal notranslate"><span class="pre">design_k</span></code>) keep their own fast coordinates,
+and each group of <code class="docutils literal notranslate"><span class="pre">design_k</span></code> takes its slow coordinates from a second design of <code class="docutils literal notranslate"><span class="pre">n_samples</span> <span class="pre">/</span> <span class="pre">design_k</span></code> points,
+drawn the same way. A Latin hypercube therefore stays one in every coordinate: a fast coordinate has one point
+in each of its <code class="docutils literal notranslate"><span class="pre">n_samples</span></code> strata, a slow one <code class="docutils literal notranslate"><span class="pre">design_k</span></code> points in each of its <code class="docutils literal notranslate"><span class="pre">n_samples</span> <span class="pre">/</span> <span class="pre">design_k</span></code>. The box
+is covered at the same constant density; what is coarser is the set of distinct cosmologies, whose spacing
+grows by <code class="docutils literal notranslate"><span class="pre">design_k</span> <span class="pre">**</span> <span class="pre">(1</span> <span class="pre">/</span> <span class="pre">number</span> <span class="pre">of</span> <span class="pre">slow</span> <span class="pre">parameters)</span></code> (1.4 for 8 and six parameters). In the whole box a
+cluster’s members are no closer to each other than to other points of the design when most parameters are fast.</p></li>
+</ul>
+<p>On a network stand-in of an 82-parameter likelihood the error of a boost network at nuisance-only neighbours of a
+posterior point was as good as independent of the error at the point itself, which is what makes a member worth a
+point of its own; on a 22-parameter likelihood with 12 nuisance parameters it was not (a cluster of 8 worth 2 to 3
+points), and the real run of that likelihood took clusters of 4.</p>
+</section>
+<section id="what-is-measured">
+<h2>What is measured<a class="headerlink" href="#what-is-measured" title="Link to this heading">#</a></h2>
+<p><strong>The cost ratio</strong> on the Grendel cluster (48 ranks, CAMB 2.0.4, 10 December 2026; all nuisance parameters moved,
+cosmology held):</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>run</p></th>
+<th class="head"><p>full evaluation</p></th>
+<th class="head"><p>repeat of the cosmology</p></th>
+<th class="head"><p>rho</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>152 parameters (Planck, ACT, SPT, DESI full shape, DES Y1, BICEP/Keck, lensing, supernovae)</p></td>
+<td><p>24.4 s</p></td>
+<td><p>1.14 s</p></td>
+<td><p>0.047</p></td>
+</tr>
+<tr class="row-odd"><td><p>82 parameters (Planck, ACT, SPT)</p></td>
+<td><p>9.76 s</p></td>
+<td><p>1.19 s</p></td>
+<td><p>0.122</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>One likelihood (ACT, 0.7 to 1.0 s) is four fifths of a repeat in both. The repeat stays cheap with the cosmology
+one, two or three evaluations back on the rank and is a full evaluation at four.</p>
+<p><strong>What a member is worth</strong>, at a fixed 11 000-point design with one tempered batch and one training from random
+weights. These are not true values of a real likelihood: the truth is network 25 of the 82-parameter run standing
+in for it (6 slow parameters), and on the second line an exact 80-parameter test function (5 slow). Error is the
+scatter of network minus truth at fresh tempered points; N_eq is the number of independent points that gives the
+same error.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>batch (each costs 5000 full evaluations at rho = 0.03)</p></th>
+<th class="head"><p>error, 82 parameters</p></th>
+<th class="head"><p>N_eq per point</p></th>
+<th class="head"><p>error, 80 parameters</p></th>
+<th class="head"><p>N_eq per point</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>5000 independent points</p></td>
+<td><p>25.6</p></td>
+<td><p>1</p></td>
+<td><p>16.8</p></td>
+<td><p>1</p></td>
+</tr>
+<tr class="row-odd"><td><p>4854 x 2</p></td>
+<td><p>16.4</p></td>
+<td><p>1.00</p></td>
+<td><p>12.2</p></td>
+<td><p>0.97</p></td>
+</tr>
+<tr class="row-even"><td><p>4587 x 4</p></td>
+<td><p>13.3</p></td>
+<td><p>0.99</p></td>
+<td><p>9.5</p></td>
+<td><p>1.12</p></td>
+</tr>
+<tr class="row-odd"><td><p>4132 x 8</p></td>
+<td><p>11.0</p></td>
+<td><p>1.00</p></td>
+<td><p>7.6</p></td>
+<td><p>1.06</p></td>
+</tr>
+<tr class="row-even"><td><p>3448 x 16</p></td>
+<td><p>9.1</p></td>
+<td><p>0.82</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>2591 x 32</p></td>
+<td><p>7.9</p></td>
+<td><p>0.75</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Up to k = 8 a member was worth an independent point; beyond, less. Partial results (one to three seeds).</p>
+</section>
+<section id="on-real-likelihoods">
+<h2>On real likelihoods<a class="headerlink" href="#on-real-likelihoods" title="Link to this heading">#</a></h2>
+<p>Runs of December 2026 on the Grendel cluster, each against a run of the same likelihood without clusters. The
+error is the scatter of network minus truth: at the first points of a tempered batch during the tempered loop
+(the hand-over to the boosts wants two networks in a row below 8.4), at the boost points afterwards. Hours are
+wall time since the start of the run; for the 82 and 152 parameters without the time in which batches waited for
+held-up ranks (minutes at 82, about two hours in each run at 152).</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>likelihood</p></th>
+<th class="head"><p>clusters</p></th>
+<th class="head"><p>with clusters</p></th>
+<th class="head"><p>without</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>82 parameters (Planck, ACT, SPT; 6 slow, CAMB, rho 0.12)</p></td>
+<td><p>8 in the tempered batches</p></td>
+<td><p>hand-over after 5 tempered batches; the run 8.5 h on 48 ranks</p></td>
+<td><p>about 15 batches; about 14.5 h</p></td>
+</tr>
+<tr class="row-odd"><td><p>the same, with training batch 256</p></td>
+<td><p>8 in every phase (<code class="docutils literal notranslate"><span class="pre">boost_k</span></code> 8, <code class="docutils literal notranslate"><span class="pre">design_k</span></code> 8)</p></td>
+<td><p>6.4 h; boost scatter 0.59, 0.31, 0.24</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>the same, and no injection</p></td>
+<td><p>8 in every phase</p></td>
+<td><p>5.2 h; final boost scatter 0.26</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>152 parameters (rho 0.05; 7 slow), training batch 256</p></td>
+<td><p>8 in every phase</p></td>
+<td><p>hand-over after 7 tempered batches and 35 h; boost scatter 2.2 after 43 h, 0.20 at the sixth boost after 58 h; ln Z reliable from the second boost, -5734.00 to -5733.82 over five boosts with an error of 0.07 each</p></td>
+<td><p>26 at network 14 after 70 h, where the run reached its cap of tempered networks; boost scatter 7.6 after 76 h, 2.0 at the sixth and last boost after 97 h; no reliable ln Z (-5733.6 +- 0.3 on 0.1% effective points)</p></td>
+</tr>
+<tr class="row-even"><td><p>the same, and no injection</p></td>
+<td><p>8 in every phase</p></td>
+<td><p>hand-over after 8 tempered batches and 32 h; boost scatter 2.1, 0.57, 0.34 (45 h); ln Z = -5733.95 +- 0.07 at the second boost, -5733.87 +- 0.06 at the third</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>22 parameters, a comb of narrow peaks in one slow parameter (axion monodromy; 10 slow, CLASS++, rho 0.0002)</p></td>
+<td><p>4 in every phase, 12 members</p></td>
+<td><p>hand-over after network 3; comb resolved from the third boost; final boost scatter 0.09 after 21 h on 96 ranks, at about a quarter of the Boltzmann calls</p></td>
+<td><p>final boost scatter 0.10</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The runs of 13 December 2026 have the settings of the section above, and each repeats an earlier run of the same
+likelihood, which had no clusters, the injection and training batch 128. Each run had ten boosts; the scatter and
+the hours are those of the tenth boost, in both runs:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>likelihood</p></th>
+<th class="head"><p>hand-over with clusters</p></th>
+<th class="head"><p>earlier run</p></th>
+<th class="head"><p>tenth boost with clusters</p></th>
+<th class="head"><p>earlier run</p></th>
+<th class="head"><p>ln Z with clusters</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>49 parameters (Planck; 12 slow, CAMB; 48 ranks)</p></td>
+<td><p>after 8 tempered networks, 4.5 h</p></td>
+<td><p>12 networks, 6.5 h</p></td>
+<td><p>0.14 after 11.2 h</p></td>
+<td><p>0.19 after 13.9 h</p></td>
+<td><p>-15656.275 +- 0.011</p></td>
+</tr>
+<tr class="row-odd"><td><p>47 parameters (Euclid CLOE; 9 slow, named by hand; 48 ranks)</p></td>
+<td><p>6 networks, 5.2 h</p></td>
+<td><p>7 networks, 6.1 h</p></td>
+<td><p>0.26 after 14.2 h</p></td>
+<td><p>0.33 after 23.1 h</p></td>
+<td><p>17.258 +- 0.017</p></td>
+</tr>
+<tr class="row-even"><td><p>24 parameters (SIDR + DRMD; 12 slow, CLASS++; 96 ranks)</p></td>
+<td><p>4 networks, 6.2 h</p></td>
+<td><p>7 networks, 10.8 h</p></td>
+<td><p>0.074 after 20.7 h</p></td>
+<td><p>0.11 after 41.6 h</p></td>
+<td><p>-2932.427 +- 0.021</p></td>
+</tr>
+<tr class="row-odd"><td><p>16 parameters, two modes (self-interacting neutrinos; 7 slow, CLASS++; 48 ranks)</p></td>
+<td><p>11 networks, 4.0 h</p></td>
+<td><p>21 networks, 8.2 h</p></td>
+<td><p>0.040 after 9.6 h</p></td>
+<td><p>0.040 after 14.4 h</p></td>
+<td><p>-5341.531 +- 0.003</p></td>
+</tr>
+<tr class="row-even"><td><p>22 parameters (axion monodromy, as above, 96 ranks; a third of the earlier run’s cosmologies per batch)</p></td>
+<td><p>5 networks, 2.2 h</p></td>
+<td><p>6 networks, 5.7 h</p></td>
+<td><p>0.11 after 17.4 h</p></td>
+<td><p>0.10 after 38.0 h</p></td>
+<td><p>-2924.146 +- 0.015</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>At the tenth boost the runs with clusters were 1.25 to 2.2 times faster than the earlier runs, with an equal or
+smaller scatter. One run each, and the three settings changed together. For Euclid CLOE a run with the same new
+settings and no clusters handed over after 9 networks and 7.3 h, and its tenth boost had a scatter of 0.32 after
+22.5 h, which is the earlier run’s 0.33 after 23.1 h: there the gain is from the clusters and not from the other
+two settings.</p>
+<p>The evidence is the network’s, corrected with the true likelihood at the points of the boost. For the 49
+parameters and the two modes it agrees with the earlier runs (-15656.28; -5341.54, with the same shares of the two
+modes). For the other three it is 0.08 to 0.13 higher than in the earlier runs, whose values are from an older
+estimator that is biased low. The boosts of a run agree within their errors, with two exceptions which were not
+looked into: the third boost of the two-mode run (-5341.585 +- 0.008, with 80% and 20% in the modes where the
+other boosts have 75% and 25%) and the tenth boost of the Euclid run without clusters (17.194 +- 0.018, where the
+five boosts before it average 17.250).</p>
+<p>The two 152-parameter runs with clusters above were still in their boosts on 14 December 2026.</p>
+</section>
+<section id="choosing-k">
+<h2>Choosing k<a class="headerlink" href="#choosing-k" title="Link to this heading">#</a></h2>
+<p>A member costs rho of a full evaluation, and it costs training time like any point. With t the wall time of a
+full evaluation per point (its seconds divided by the ranks) and tau the training time a point costs over the
+trainings it enters, the effective ratio is rho’ = (rho t + tau) / (t + tau), and the gain of a cluster of k over
+k independent points is k / ((1 + (k - 1) r) (1 + (k - 1) rho’)), r of about 0.01 being what members share.
+On 48 ranks with evaluations of 8 to 21 s, rho’ is 0.1 to 0.6 and k of about 8 is right; on a few cores the
+evaluations dominate and k of 16 to 32 pays. The real runs took 8 at 82 and 152 parameters and 4 at 16 to 49, where
+the nuisance parameters are fewer.</p>
+</section>
+<section id="settings-for-a-cosmological-likelihood">
+<h2>Settings for a cosmological likelihood<a class="headerlink" href="#settings-for-a-cosmological-likelihood" title="Link to this heading">#</a></h2>
+<p>The settings of the runs of 13 December 2026 (16 to 49 parameters; the 82- and 152-parameter runs had the same with
+clusters of 8):</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">prior</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">n_samples</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4000</span><span class="w">          </span><span class="c1"># the design: 1000 cosmologies x design_k</span>
+<span class="w">  </span><span class="nt">n_inject</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">              </span><span class="c1"># no injection</span>
+<span class="nt">acquisition</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">n_append</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3000</span><span class="w">           </span><span class="c1"># cosmologies per tempered batch: about the number of points of a batch without clusters</span>
+<span class="w">  </span><span class="nt">n_inject</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span>
+<span class="w">  </span><span class="nt">fast_slow</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span>
+<span class="w">    </span><span class="nt">slow</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">             </span><span class="c1"># a list of names where the likelihood calls its Boltzmann code itself (below)</span>
+<span class="w">    </span><span class="nt">boost_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span>
+<span class="w">    </span><span class="nt">design_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span>
+<span class="nt">training</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">batch_size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">256</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>Clusters in every phase.</strong> <code class="docutils literal notranslate"><span class="pre">boost_k</span></code> and <code class="docutils literal notranslate"><span class="pre">design_k</span></code> beside <code class="docutils literal notranslate"><span class="pre">k</span></code>.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">n_append</span></code> is the number of cosmologies.</strong> Keep about the number of points a tempered batch would have without
+clusters, so that the batch holds k times as many points at 1 + (k - 1) rho of its cost. The runs of 13 December
+kept the number; the 82- and 152-parameter runs, with clusters of 8, had 0.54 and 0.74 of it, chosen for a batch
+of equal cost. Three runs with a third of the number were stopped early and are no comparison.</p></li>
+<li><p><strong>No injection</strong> (<code class="docutils literal notranslate"><span class="pre">prior.n_inject</span></code> and <code class="docutils literal notranslate"><span class="pre">acquisition.n_inject</span></code> 0, the default). With 82 parameters the run without
+it took 5.2 h compared with 6.4 h, with a final boost scatter of 0.26 compared with 0.24 and the same evidence.
+With 152 parameters the quadratic fit behind the injection took half an hour after the first batch and more than
+two hours after the sixth.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">training.batch_size:</span> <span class="pre">256</span></code>.</strong> With 152 parameters the trainings were almost twice as fast as with 128, and the
+scatter at the same number of training points slightly lower. With 82 the run needed one more tempered batch and
+was still an hour shorter. One run each.</p></li>
+<li><p><strong>Constant tempered batches.</strong> <code class="docutils literal notranslate"><span class="pre">acquisition.n_append_step</span></code> (growing batches) stays an opt-in which no real run
+has tested.</p></li>
+</ul>
+<p><strong>Where the likelihood calls its Boltzmann code itself</strong> there is no theory block in the Cobaya file and
+<code class="docutils literal notranslate"><span class="pre">slow:</span> <span class="pre">auto</span></code> finds no slow parameter: the setting stops the run. Name the slow parameters by hand, as the
+parameters which the likelihood’s own cache of the Boltzmann result is keyed on. Euclid’s CLOE keeps the result of
+its last cosmology, which is enough, since a cluster’s members are evaluated one after the other on one rank. On
+48 ranks a design of 750 cosmologies x 4 took 637 s where 3000 independent points took 2134 s, and a tempered batch
+of 3000 clusters of 4 took 2194 s, the time of 3000 independent points.</p>
+</section>
+<section id="a-block-slower-still-outer">
+<h2>A block slower still (<code class="docutils literal notranslate"><span class="pre">outer</span></code>)<a class="headerlink" href="#a-block-slower-still-outer" title="Link to this heading">#</a></h2>
+<p>Opt-in, and not yet measured on a real run (18 December 2026). For a likelihood whose most expensive stage depends
+on a few of the slow parameters only, and keeps its last result: CLASS++’s neutrino density matrices after a low
+reheating depend on the reheating temperature alone (and the neutrino ordering, which a run fixes), cost about 180 s
+on one core of the Grendel cluster where the rest of a cosmology costs 10 to 20 s, and CLASS++ keeps its last three
+solves in the process. With <code class="docutils literal notranslate"><span class="pre">outer</span></code> a cluster becomes a cluster of clusters:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">acquisition</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">n_append</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">384</span><span class="w">             </span><span class="c1"># clusters of clusters: points the density filter chooses</span>
+<span class="w">  </span><span class="nt">fast_slow</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span><span class="w">                    </span><span class="c1"># points per cosmology</span>
+<span class="w">    </span><span class="nt">slow</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span>
+<span class="w">    </span><span class="nt">boost_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span>
+<span class="w">    </span><span class="nt">design_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4</span>
+<span class="w">    </span><span class="nt">outer</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">slow</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">log10_T_RH</span><span class="p p-Indicator">]</span><span class="w">    </span><span class="c1"># each must be one of the slow parameters</span>
+<span class="w">      </span><span class="nt">k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">                  </span><span class="c1"># cosmologies per value of the outer parameters</span>
+<span class="w">      </span><span class="nt">boost_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">            </span><span class="c1"># optional, needs boost_k: the boosts in clusters of clusters too</span>
+<span class="w">      </span><span class="nt">design_k</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">           </span><span class="c1"># optional, needs design_k: the design as well</span>
+<span class="w">      </span><span class="nt">cost_ratio</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.06</span><span class="w">      </span><span class="c1"># optional, for the log: a cosmology after the first, in full evaluations</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>A tempered batch.</strong> Each of the <code class="docutils literal notranslate"><span class="pre">n_append</span></code> points the density filter chooses becomes <code class="docutils literal notranslate"><span class="pre">outer.k</span></code> cosmologies
+with its outer coordinates, bit for bit, and the other coordinates, slow and fast, from the network’s tempered
+distribution there: the chain of “What it does”, with the outer parameters as its slow ones. Each cosmology then
+becomes a cluster of <code class="docutils literal notranslate"><span class="pre">k</span></code> as before. A batch holds <code class="docutils literal notranslate"><span class="pre">n_append</span> <span class="pre">*</span> <span class="pre">outer.k</span> <span class="pre">*</span> <span class="pre">k</span></code> points, the <code class="docutils literal notranslate"><span class="pre">outer.k</span> <span class="pre">*</span> <span class="pre">k</span></code> of a cluster of
+clusters consecutive and evaluated on one rank. With rho_o the cost of a cosmology at known outer coordinates it
+costs <code class="docutils literal notranslate"><span class="pre">n_append</span> <span class="pre">(1</span> <span class="pre">+</span> <span class="pre">(outer.k</span> <span class="pre">-</span> <span class="pre">1)</span> <span class="pre">rho_o</span> <span class="pre">+</span> <span class="pre">outer.k</span> <span class="pre">(k</span> <span class="pre">-</span> <span class="pre">1)</span> <span class="pre">rho)</span></code> full evaluations (<code class="docutils literal notranslate"><span class="pre">dataset/fast_slow.py</span></code>, <code class="docutils literal notranslate"><span class="pre">cost</span></code>).</p></li>
+<li><p><strong>The convergence</strong> reads the error at the first points of the clusters of clusters, the points the density filter
+chose. The log has two lines beside it: the error at the other cosmologies’ first points, and at the remaining
+members; <code class="docutils literal notranslate"><span class="pre">RUN/fast_slow/batch_it_N.json</span></code> has all three, the outer chain’s report under <code class="docutils literal notranslate"><span class="pre">outer</span></code>.</p></li>
+<li><p><strong>The boosts</strong> (<code class="docutils literal notranslate"><span class="pre">outer.boost_k</span></code>): <code class="docutils literal notranslate"><span class="pre">acquisition.boost.n</span> <span class="pre">/</span> <span class="pre">(boost_k</span> <span class="pre">*</span> <span class="pre">outer.boost_k)</span></code> posterior points, each first
+<code class="docutils literal notranslate"><span class="pre">outer.boost_k</span></code> cosmologies from the network’s posterior at its outer coordinates and then each cosmology a cluster
+of <code class="docutils literal notranslate"><span class="pre">boost_k</span></code>, by the same chains about the conditional Gaussian of their mode’s samples.</p></li>
+<li><p><strong>The design</strong> (<code class="docutils literal notranslate"><span class="pre">outer.design_k</span></code>): the design’s cosmologies (<code class="docutils literal notranslate"><span class="pre">prior.n_samples</span> <span class="pre">/</span> <span class="pre">design_k</span></code>, a design of their own)
+take their outer coordinates in groups of <code class="docutils literal notranslate"><span class="pre">outer.design_k</span></code> from a third design of <code class="docutils literal notranslate"><span class="pre">n_samples</span> <span class="pre">/</span> <span class="pre">(design_k</span> <span class="pre">*</span> <span class="pre">outer.design_k)</span></code> points. A Latin hypercube then has one point in each of the <code class="docutils literal notranslate"><span class="pre">n_samples</span></code> strata of a fast
+coordinate, <code class="docutils literal notranslate"><span class="pre">design_k</span></code> in each stratum of a slow one and <code class="docutils literal notranslate"><span class="pre">design_k</span> <span class="pre">*</span> <span class="pre">outer.design_k</span></code> in each stratum of an outer
+one.</p></li>
+</ul>
+<p><strong>Choosing <code class="docutils literal notranslate"><span class="pre">outer.k</span></code>.</strong> The rule of “Choosing k” with rho_o in place of rho: for the low-reheating runs rho_o is about
+10 / 190 on Planck and 20 / 200 on the H0 World Cup data, and the gain of 8 over independent cosmologies is about 5.5
+and 4.4 (16 gives 7.9 and 5.6). The cosmologies of one value of T_RH differ in every other parameter, so a member is
+worth more than a nuisance-only one; the batch has <code class="docutils literal notranslate"><span class="pre">n_append</span></code> distinct values of the outer parameters, which for one
+parameter is plenty.</p>
+<p><strong>Checked</strong> by <code class="docutils literal notranslate"><span class="pre">tests/test_fast_slow.py</span></code> (the setting, the nested chains and designs, the boosts) and by
+<code class="docutils literal notranslate"><span class="pre">tests/mpi_fast_slow_smoke.py</span></code>, part 4: a two-rank run of the loop on a toy theory code whose stage depends on one
+slow parameter and keeps three results must solve that stage once per cluster of clusters in the design, the tempered
+batches and a boost, and its theory code once per cosmology.</p>
+</section>
+<section id="keep-these">
+<h2>Keep these<a class="headerlink" href="#keep-these" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p>A member’s slow coordinates are copies of its cluster’s first point. Anything between the draw and the
+likelihood that changes a coordinate must be a function of that coordinate alone (the launcher’s rounding to
+single precision is), or the cache misses and every member is a full evaluation. <code class="docutils literal notranslate"><span class="pre">tests/mpi_fast_slow_smoke.py</span></code>
+counts the theory code’s calculations in a two-rank run of the loop under both schedules.</p></li>
+<li><p>A cluster is evaluated on one rank, its members consecutively. Cobaya keeps three results per component.
+With <code class="docutils literal notranslate"><span class="pre">outer</span></code> the unit is the cluster of clusters (<code class="docutils literal notranslate"><span class="pre">FastSlowConfig.group</span></code>, <code class="docutils literal notranslate"><span class="pre">boost_group</span></code>, <code class="docutils literal notranslate"><span class="pre">design_group</span></code>): one
+rank, consecutive, so that the outer stage is solved once for all its cosmologies.</p></li>
+<li><p>The convergence reads the error at the first points only. The other members are drawn where the network puts the
+tempered distribution, not where the training set is thin, and their errors within a cluster are correlated.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">n_append</span></code> counts clusters. The true calls of a batch are <code class="docutils literal notranslate"><span class="pre">n_append</span> <span class="pre">*</span> <span class="pre">k</span></code>, and the call journal counts them all.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">cost_ratio</span></code> decides nothing. The loop does not know what a repeat costs.</p></li>
+</ul>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="export.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Exporting a network: <code class="docutils literal notranslate"><span class="pre">client.py</span> <span class="pre">export</span></code></p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="hybrid_optimisers.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Hybrid profile optimisers</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-it-is-for">What it is for</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-it-does">What it does</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-boosts-and-the-design-boost-k-design-k">The boosts and the design (<code class="docutils literal notranslate"><span class="pre">boost_k</span></code>, <code class="docutils literal notranslate"><span class="pre">design_k</span></code>)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-is-measured">What is measured</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#on-real-likelihoods">On real likelihoods</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#choosing-k">Choosing k</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#settings-for-a-cosmological-likelihood">Settings for a cosmological likelihood</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#a-block-slower-still-outer">A block slower still (<code class="docutils literal notranslate"><span class="pre">outer</span></code>)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-these">Keep these</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+  <div role="note" aria-label="source link">
+    <h3>This Page</h3>
+    <ul class="this-page-menu">
+      <li><a href="../../../_sources/_generated/library/docs/fast_slow.md.txt"
+            rel="nofollow">Show Source</a></li>
+    </ul>
+   </div></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../_static/scripts/bootstrap.js?digest=8878045cc6db502f8baf"></script>
+<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=8878045cc6db502f8baf"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2026, Aarhus Cosmology.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 8.1.3.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.16.1.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+  </body>
+</html>
