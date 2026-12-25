@@ -171,5 +171,167 @@ class BoostEvidence(unittest.TestCase):
         self.assertTrue(e["corrected"]["reliable"])
 
 
+def one_mode(n, predicted=None):
+    return dict(predicted=np.zeros(n) if predicted is None else predicted, label=np.zeros(n, int),
+                modes=[dict(weight=1.0, log_evidence=-10.0, log_evidence_error=0.01)])
+
+
+def error_over_clusters(w, cluster):
+    """sqrt(G / (G - 1) sum_j s_j^2) / (n m), s_j the sum of w - m over cluster j, written out."""
+    m = w.mean()
+    sums = np.array([np.sum(w[cluster == j] - m) for j in np.unique(cluster)])
+    return np.sqrt(len(sums) / (len(sums) - 1) * np.sum(sums ** 2)) / (len(w) * m)
+
+
+class ClusteredBoostEvidence(unittest.TestCase):
+    """acquisition.fast_slow.boost_k: the points of a boost come in clusters that share their slow parameters
+    (draw["cluster_index"]), and the cluster is the unit of the error of ln <exp(D)>."""
+
+    def clustered(self, n, k, shared, s=0.4, seed=0):
+        """D with the share `shared` of its variance s^2 common to the k points of a cluster."""
+        rng = np.random.default_rng(seed)
+        common = np.repeat(rng.normal(size=n // k), k)
+        return s * (np.sqrt(shared) * common + np.sqrt(1 - shared) * rng.normal(size=n))
+
+    def test_without_clusters_as_it_was(self):
+        d = np.random.default_rng(1).normal(0.1, 0.3, 500)
+        d[[3, 77]] = -999.0                                                       # refused: weight zero, counted
+        e = boost_report(one_mode(500), d, ignore=-999.0)["evidence"]["corrected"]
+        ok = d != -999.0
+        w = np.concatenate([np.exp(d[ok] - d[ok].max()), np.zeros(2)])
+        self.assertEqual(e["correction_error"], float(np.std(w, ddof=1) / w.mean() / np.sqrt(500)))   # to the last bit
+        self.assertEqual(e["log_evidence"], float(-10.0 + d[ok].max() + np.log(w.mean())))
+        self.assertEqual(e["error"], float(np.sqrt(0.01 ** 2 + e["correction_error"] ** 2)))
+        self.assertEqual(e["error_unit"], "point")
+
+    def test_clusters_of_one_point_are_points(self):
+        d = np.random.default_rng(2).normal(0.0, 0.5, 300)
+        plain = boost_report(one_mode(300), d)["evidence"]["corrected"]
+        single = boost_report(dict(one_mode(300), cluster_index=np.arange(300)), d)["evidence"]["corrected"]
+        self.assertAlmostEqual(single["correction_error"] / plain["correction_error"], 1.0, places=12)
+        self.assertEqual(single["log_evidence"], plain["log_evidence"])
+        self.assertEqual(single["error_unit"], "cluster")
+
+    def test_a_cluster_with_one_error_counts_once(self):
+        # the network's error the same at the four points of a cluster: 250 values, not 1000
+        d = self.clustered(1000, 4, shared=1.0)
+        draw = dict(one_mode(1000), cluster_index=np.arange(1000) // 4)
+        e = boost_report(draw, d)["evidence"]["corrected"]
+        firsts = boost_report(one_mode(250), d[::4])["evidence"]["corrected"]
+        self.assertAlmostEqual(e["correction_error"], firsts["correction_error"], places=12)
+        self.assertAlmostEqual(e["log_evidence"], firsts["log_evidence"], places=12)
+        points = boost_report(one_mode(1000), d)["evidence"]["corrected"]
+        self.assertAlmostEqual(e["correction_error"] / points["correction_error"], 2.0, delta=0.01)     # sqrt(4)
+        # the value and the two fractions are over the points, as without clusters
+        for key in ("log_evidence", "correction", "effective_fraction", "false_fraction", "reliable"):
+            self.assertEqual(e[key], points[key], key)
+        self.assertAlmostEqual(e["error"], np.hypot(0.01, e["correction_error"]))
+
+    def test_independent_errors_in_a_cluster_change_little(self):
+        d = self.clustered(8000, 4, shared=0.0)
+        e = boost_report(dict(one_mode(8000), cluster_index=np.arange(8000) // 4), d)["evidence"]["corrected"]
+        points = boost_report(one_mode(8000), d)["evidence"]["corrected"]
+        self.assertAlmostEqual(e["correction_error"] / points["correction_error"], 1.0, delta=0.05)
+
+    def test_the_error_is_the_scatter_of_the_value(self):
+        # 300 boosts of 800 points in clusters of 4, half the variance of D common to a cluster: the value's
+        # scatter about the exact s^2 / 2 is the cluster error, and 1.5 times the error over the points
+        k, s, pulls = 4, 0.4, []
+        index = np.arange(800) // k
+        for seed in range(300):
+            d = self.clustered(800, k, shared=0.5, s=s, seed=seed)
+            e = boost_report(dict(one_mode(800), cluster_index=index), d)["evidence"]["corrected"]
+            points = boost_report(one_mode(800), d)["evidence"]["corrected"]
+            off = e["correction"] - s * s / 2
+            pulls.append((off / e["correction_error"], off / points["correction_error"]))
+        rms = np.sqrt(np.mean(np.square(pulls), axis=0))
+        self.assertAlmostEqual(rms[0], 1.0, delta=0.12)
+        self.assertGreater(rms[1], 1.35)
+
+    def test_a_refused_point_stays_in_its_cluster(self):
+        d = self.clustered(400, 4, shared=0.7, seed=3)
+        d[[5, 6, 130]] = -999.0
+        index = np.arange(400) // 4
+        e = boost_report(dict(one_mode(400), cluster_index=index), d, ignore=-999.0)["evidence"]["corrected"]
+        w = np.where(d == -999.0, 0.0, np.exp(d))
+        self.assertAlmostEqual(e["correction_error"], error_over_clusters(w, index), places=12)
+        self.assertAlmostEqual(e["log_evidence"], -10.0 + np.log(w.mean()), places=12)
+        # and it is not what the same weights give with the refused points moved to the end of the mode
+        moved = np.concatenate([w[w > 0], np.zeros(3)])
+        self.assertGreater(abs(error_over_clusters(moved, index) / e["correction_error"] - 1), 1e-3)
+
+    def test_clusters_of_any_size_in_any_order(self):
+        # a boost with its extras (acquisition.idle_points): some clusters not whole, the rows of a cluster apart
+        rng = np.random.default_rng(4)
+        index = np.concatenate([np.arange(60) // 4, 15 + np.array([0, 0, 0, 1, 2, 2, 0, 3, 3, 3, 3, 2])])
+        d = 0.5 * rng.normal(size=20)[np.unique(index, return_inverse=True)[1]] + 0.2 * rng.normal(size=len(index))
+        e = boost_report(dict(one_mode(len(d)), cluster_index=index), d)["evidence"]["corrected"]
+        self.assertAlmostEqual(e["correction_error"], error_over_clusters(np.exp(d), index), places=12)
+        order = rng.permutation(len(d))
+        again = boost_report(dict(one_mode(len(d)), cluster_index=index[order]), d[order])["evidence"]["corrected"]
+        self.assertAlmostEqual(again["correction_error"], e["correction_error"], places=12)
+
+    def test_each_mode_its_own_clusters(self):
+        draw = two_modes(n=800, seed=5)
+        draw["cluster_index"] = np.arange(800) // 4                               # 100 clusters in each mode
+        d = self.clustered(800, 4, shared=0.6, seed=6)
+        e = boost_report(draw, draw["predicted"] + d)["evidence"]
+        self.assertTrue(e["approximate"] is False and e["corrected"]["error_unit"] == "cluster")
+        values = np.array([-10.0, -10.0 - np.log(3.0)])
+        per_mode = np.array([logsumexp(d[draw["label"] == k]) - np.log(400) for k in (0, 1)])
+        share = np.exp(values + per_mode - logsumexp(values + per_mode))
+        errors = np.array([error_over_clusters(np.exp(d[draw["label"] == k]), draw["cluster_index"][draw["label"] == k])
+                           for k in (0, 1)])
+        self.assertAlmostEqual(e["corrected"]["correction_error"], np.sqrt(np.sum((share * errors) ** 2)), places=12)
+        self.assertAlmostEqual(e["corrected"]["error"],
+                               np.sqrt(np.sum(share ** 2 * (np.array([0.01, 0.02]) ** 2 + errors ** 2))), places=12)
+
+    def test_one_cluster_gives_no_error(self):
+        d = np.array([0.1, -0.2, 0.3, 0.0])
+        e = boost_report(dict(one_mode(4), cluster_index=np.zeros(4, int)), d)["evidence"]["corrected"]
+        self.assertEqual(e["correction_error"], float("inf"))
+        self.assertAlmostEqual(e["log_evidence"], -10.0 + logsumexp(d) - np.log(4))
+        with self.assertRaises(ValueError):                                       # one number for every point
+            boost_report(dict(one_mode(4), cluster_index=np.zeros(3, int)), d)
+
+    def test_a_clustered_draw_numbers_its_clusters(self):
+        from config.config import BoostConfig
+        from dataset.boost import draw_boost, join_cluster_index
+
+        x = np.random.default_rng(0).normal(size=(4000, 3)).astype(np.float32)
+        mode = dict(x=x, f=-0.5 * np.sum(x * x, axis=1), weight=1., log_evidence=1.5 * np.log(2 * np.pi),
+                    log_evidence_error=0.003, log_evidence_spread=0., efficiency=1., walkers=10,
+                    peak=np.zeros(3), peak_value=0., acceptance=.5)
+        network = lambda y: -0.5 * np.sum(np.asarray(y, float) ** 2, axis=1)
+        with patch('dataset.boost.posterior_modes', return_value=([mode], {})):
+            points, draw = draw_boost(network, -6 * np.ones(3), 6 * np.ones(3), x, 7., BoostConfig(n=1200, start_iteration=0),
+                                      seed=3, log=lambda _: None, clusters=dict(k=4, slow=np.array([0]), steps=20),
+                                      extra=40, extra_seed=5)
+        np.testing.assert_array_equal(draw["cluster_index"], np.arange(1200) // 4)
+        np.testing.assert_array_equal(draw["extra"]["cluster_index"], np.arange(40) // 4)
+        for cluster in points.reshape(-1, 4, 3):
+            self.assertTrue(np.all(cluster[:, 0] == cluster[0, 0]))
+        # the true likelihood off the network by a function of the slow parameter: one error per cluster
+        truth = network(points) + 0.4 * points[:, 0].astype(float)
+        said = []
+        with tempfile.TemporaryDirectory() as td:
+            order = np.random.default_rng(1).permutation(1200)                   # evaluated in any order
+            finish_boost(Path(td), 4, list("abc"), draw, points[order], truth[order], log=said.append)
+            saved = json.loads((Path(td) / 'boost_it_4.json').read_text())["evidence"]["corrected"]
+        self.assertEqual(saved["error_unit"], "cluster")
+        d = 0.4 * points[::4, 0].astype(float)
+        w = np.exp(d - d.max())
+        self.assertAlmostEqual(saved["correction_error"], np.std(w, ddof=1) / w.mean() / np.sqrt(300), places=9)
+        self.assertAlmostEqual(saved["correction"], 0.08, delta=4 * saved["correction_error"])          # 0.4^2 / 2
+        without = dict(draw)
+        del without["cluster_index"]
+        points_error = boost_report(without, truth)["evidence"]["corrected"]["correction_error"]
+        self.assertAlmostEqual(saved["correction_error"] / points_error, 2.0, delta=0.02)
+        # the extras that came back keep their clusters, numbered after the boost's own
+        joined = join_cluster_index(draw["cluster_index"], draw["extra"]["cluster_index"][[9, 8, 2, 39]])
+        self.assertEqual(joined[-4:].tolist(), [302, 302, 300, 309])
+        self.assertEqual(join_cluster_index(np.zeros(0, int), np.array([1, 1, 0])).tolist(), [1, 1, 0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -63,7 +63,10 @@ Both are off unless named, and each has its own cluster size.
   training points and costs `n / boost_k * (1 + (boost_k - 1) rho)` full evaluations. A member carries its first
   point's mode label; `RUN/boost/boost_it_N.csv` holds every point, a cluster's on consecutive rows, and
   `RUN/fast_slow/boost_it_N.json` the chains' mixing and the cost. A clustered boost gives no unweighted evidence
-  correction (its points are not independent draws), as a filtered one gives none.
+  correction (its points are not independent draws), as a filtered one gives none. Its ln Z with the true values is
+  given, and the error of that correction is taken over the clusters, not over the points, since the network's
+  error is correlated within a cluster: 1.0 to 1.9 times the error over the points in the real runs
+  ([boost.md](boost.md), "The evidence").
 * **`design_k`.** The design's `prior.n_samples` points (a multiple of `design_k`) keep their own fast coordinates,
   and each group of `design_k` takes its slow coordinates from a second design of `n_samples / design_k` points,
   drawn the same way. A Latin hypercube therefore stays one in every coordinate: a fast coordinate has one point

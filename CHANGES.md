@@ -83,6 +83,10 @@ setting; [PERFORMANCE.md](PERFORMANCE.md) has the speed and memory work with its
   Z = Z_network <exp(true - network)>, with errors; no extra true call. On twisted Gaussians of 10 to 40 parameters
   with an exact ln Z the second is within 0.001-0.005 of it from the second boost on, where the network's own is
   0.002-0.05 off. With the density filter it is marked approximate ([guide](docs/boost.md), "The evidence").
+  Where the points come in clusters (`acquisition.fast_slow.boost_k`) the error of the correction is taken over the
+  clusters (25 December 2026, `error_unit: cluster`): the network's error is correlated within a cluster, and on the
+  saved boosts of 21 real runs the error over the points, which every boost gave before, was 1.0 to 1.9 times too
+  small. The total error, mostly the bridge's, is 1.0 to 1.5 times what it was. Boosts without clusters are unchanged.
   Not `reliable` either when a part of a mode of the network is false (21 December 2026): more than 1% of the points
   of a mode that carries the evidence have a true value more than 50 below the network (`false_fraction`). One real
   boost beside a false maximum read 0.2 high, ten times its error, with 90% of its points effective; of 2411 earlier

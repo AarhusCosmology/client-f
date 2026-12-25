@@ -239,6 +239,9 @@ class BoostExtras(unittest.TestCase):
         self.assertEqual(len(extra), 80)
         for cluster in extra.reshape(-1, 4, extra.shape[1]):                       # slow coordinate shared
             self.assertTrue(np.all(cluster[:, 0] == cluster[0, 0]))
+        np.testing.assert_array_equal(draw["cluster_index"], np.arange(40) // 4)
+        np.testing.assert_array_equal(draw["extra"]["cluster_index"], np.arange(80) // 4)
+        self.assertNotIn("cluster_index", self.draw(40, 80)[1]["extra"])
 
 
 class Ranks(unittest.TestCase):
@@ -470,6 +473,41 @@ class Reports(unittest.TestCase):
         self.assertLess(report["error"]["sd"], 1e-4)
         nothing = (extra["points"][[5]], [None], dict(boost=True, group=1, per_rank={}))
         self.assertIsNone(complete_boost_report(pending, nothing, Likelihood(names), Path("/nonexistent"), None))
+        self.assertEqual(report["evidence"]["corrected"]["error_unit"], "point")
+
+    def test_the_extras_keep_their_clusters(self):
+        import tempfile
+        from unittest import mock
+
+        import client
+        from tests.test_boost import LOWER, NDIM, SETTINGS, UPPER, tempered, two_peaks
+
+        target = two_peaks()
+        boost = BoostExtras()
+        boost.target, boost.lower, boost.upper, boost.tempered, boost.settings = (
+            target, LOWER, UPPER, tempered(), SETTINGS)
+        from sampling.modes import posterior_modes
+
+        boost.found = posterior_modes(target, LOWER, UPPER, boost.tempered, 7.0, seed=1, log=lambda *_: None,
+                                      **SETTINGS)
+        points, draw = boost.draw(80, 40, clusters=dict(k=4, slow=[0], steps=20), size=40)
+        extra = draw.pop("extra")
+        draw["idle"] = dict(n=80, older=40, fresh=40, own_extras=0)
+        truth = lambda x: np.asarray(target(np.asarray(x, np.float32)), float)
+        pending = dict(iteration=3, draw=draw, inputs=points, targets=truth(points), extra=extra)
+        back = np.array([8, 9, 10, 11, 21, 20, 4])                  # a whole cluster, and two cut off by the gap
+        collected = (extra["points"][back], [np.array([v]) for v in truth(extra["points"][back])],
+                     dict(boost=True, group=4, per_rank={}))
+        seen = {}
+        with tempfile.TemporaryDirectory() as directory, mock.patch(      # the draw as it is finished
+                "dataset.boost.finish_boost", side_effect=lambda d, i, n, combined, *a, **k: seen.update(combined) or {}):
+            client.complete_boost_report(pending, collected, Likelihood([f"x{i}" for i in range(NDIM)]), Path(directory),
+                                         None, log=lambda *_: None)
+        self.assertEqual(len(seen["cluster_index"]), len(seen["points"]))
+        self.assertEqual(seen["cluster_index"][:40].tolist(), (np.arange(40) // 4).tolist())
+        self.assertEqual(seen["cluster_index"][40:].tolist(), [12, 12, 12, 12, 15, 15, 11])
+        for j in np.unique(seen["cluster_index"]):                  # a number, one slow coordinate
+            self.assertEqual(len(np.unique(seen["points"][seen["cluster_index"] == j][:, 0])), 1)
 
     def test_recorded(self):
         import json

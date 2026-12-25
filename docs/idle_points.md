@@ -89,7 +89,9 @@ give when they cost the training nothing. The design below asks both (Thomas, 17
    * A boost's report (the network's error at its boost, the corrected weights of the modes, ln Z with the true
      values) stands on the network's own draws: the fresh points of its boost and its extras, which are posterior
      draws of the same network and are evaluated in the next gap. It is written at the boost with the fresh points
-     and written again, complete, at the next batch (`boost_it_N.json` says how many of each it stands on). Beside
+     and written again, complete, at the next batch (`boost_it_N.json` says how many of each it stands on). With
+     `acquisition.fast_slow.boost_k` an extra keeps the cluster it was drawn in, whole or cut off by the gap, as
+     the unit of the error of ln Z ([boost.md](boost.md), "The evidence"). Beside
      the last boost only as many extras are drawn as it lacked fresh points, for its report: they are collected after
      the loop and join no training set.
 7. Their calls are journalled under the stage `idle/itN`, N the network that drew them;

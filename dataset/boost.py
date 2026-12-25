@@ -33,7 +33,9 @@ The evidence (boost_evidence): ln Z of the network, the sum of its modes' bridge
 and ln Z with the true values, each mode's times the mean of exp(D) at its points. With the
 density filter the points are not posterior draws and that ln Z is marked approximate; on
 analytic likelihoods with an exact ln Z and on three Euclid networks against independent
-posterior samples it agreed with the exact correction (docs/boost.md, "The evidence").
+posterior samples it agreed with the exact correction (docs/boost.md, "The evidence"). Where
+the points come in clusters (acquisition.fast_slow.boost_k) the error of that mean is taken
+over the clusters, not over the points: the network's error is correlated within a cluster.
 
 Files: RUN/boost/boost_it_N.csv (parameters, loglkl, the network's value, the mode) and
 boost_it_N.json (the report).
@@ -97,6 +99,9 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
     entry outer (acquisition.fast_slow.outer.boost_k; dict with k and slow) the n points are
     n / (outer k * k) drawn points, each first outer k cosmologies at its outer coordinates and
     then each cosmology a cluster of k: outer k * k consecutive rows share the outer coordinates.
+    draw["cluster_index"] then numbers the cluster of every point (the outer cluster where there
+    is one): the points that come from one drawn point, which boost_evidence takes as the unit
+    of its error. The extras have their own (draw["extra"]["cluster_index"]).
 
     cooled: the audit's cooled walkers and their summits for this network, tempered chain and
     seed, when its chain search has just made them (posterior_modes' `cooled`); None otherwise.
@@ -219,6 +224,8 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
         extra_draw = dict(points=np.concatenate(extra_points).astype(np.float32),
                           predicted=np.concatenate(extra_predicted).astype(float), label=np.concatenate(extra_label),
                           seconds=time.monotonic() - extra_started)
+        if clusters is not None:
+            extra_draw["cluster_index"] = _cluster_index(extra_label, group)
     summary = [dict(weight=m["weight"], log_evidence=m["log_evidence"], log_evidence_error=m.get("log_evidence_error"),
                     log_evidence_spread=m["log_evidence_spread"], efficiency=m["efficiency"],
                     walkers=m["walkers"], peak=np.asarray(m["peak"], float).tolist(),
@@ -248,7 +255,8 @@ def draw_boost(predict, lower, upper, tempered, temperature, config, seed=None, 
                         evidence_correction_valid=not (config.density_filter and n) and clusters is None,
                         **({} if clusters is None else {"clusters": dict(
                             k=int(clusters["k"]), modes=cluster_reports,
-                            **({} if outer is None else {"outer": dict(k=int(outer["k"]), modes=outer_reports)}))}),
+                            **({} if outer is None else {"outer": dict(k=int(outer["k"]), modes=outer_reports)})),
+                            "cluster_index": _cluster_index(label, group)}),
                         **({} if extra_draw is None else {"extra": extra_draw}))
 
 
@@ -290,6 +298,23 @@ def _cluster(predict, lower, upper, modes, points, predicted, label, clusters, r
             + f"(chain of {steps} steps between members: acceptance {report['acceptance']:.2f}, a member against the "
             f"one before {report['cosine_next']:+.2f}, against the first {report['cosine_last']:+.2f})")
     return reports
+
+
+def _cluster_index(label, group):
+    """The cluster of every point of a clustered draw, numbered from 0 over the modes: each mode's rows (the
+    per-mode list `label`) are its drawn points one after the other, each with the `group` - 1 members made from it
+    (_cluster, the outer block first), so `group` consecutive rows of a mode are one cluster."""
+    sizes = [len(rows) for rows in label]
+    if any(size % group for size in sizes):
+        raise ValueError(f"a mode's points are not whole clusters of {group}: {sizes}")
+    return np.arange(sum(sizes)) // group
+
+
+def join_cluster_index(first, second):
+    """The cluster numbers of two sets of points of one boost, one after the other (its fresh points and its
+    extras, acquisition.idle_points), the second set's numbered after the first's."""
+    first, second = np.asarray(first, int), np.asarray(second, int)
+    return np.concatenate([first, second + (int(first.max()) + 1 if len(first) else 0)])
 
 
 def boost_report(draw, truth, ignore=None, zero_density=None):
@@ -390,6 +415,17 @@ def boost_evidence(draw, truth, refused, unresolved):
     adds each mode's bridge error and the standard error of ln <exp(D)>_k (delta method) in
     quadrature, weighted by the corrected shares.
 
+    The unit of that standard error (`error_unit`) is the point, or the cluster where the points
+    come in clusters that share their slow parameters (acquisition.fast_slow.boost_k; the outer
+    cluster with outer.boost_k; draw["cluster_index"]): the network's error is correlated within
+    a cluster, and n points in clusters of k say less about the mean than n independent ones.
+    With w = exp(D) (0 at a refused point), m its mean over the mode's n points and s_j the sum
+    of w - m over cluster j of G, the error of ln m is sqrt(G / (G - 1) sum_j s_j^2) / (n m),
+    which is std(w) / (m sqrt(n)) for clusters of one point. On the saved boosts of 21 real runs
+    with clusters of 4 or 8 (25 December 2026) it is 1.0 to 1.9 times what the same points would
+    give as independent ones. The value itself, `effective_fraction` and `false_fraction` are
+    over the points, as without clusters.
+
     Unfiltered points are posterior draws of the network and the identity is exact. Filtered
     points (acquisition.boost.density_filter) are not, and lean towards where the training set
     is thin: the value is then `approximate`. Measured (6 December 2026): on twisted Gaussians
@@ -426,6 +462,11 @@ def boost_evidence(draw, truth, refused, unresolved):
               "one or more modes have no points" if any(not np.any(label == k) for k in range(len(modes))) else None)
     if reason is not None:
         return dict(out, corrected=None, withheld=reason)
+    cluster = draw.get("cluster_index")
+    if cluster is not None:
+        cluster = np.asarray(cluster)
+        if cluster.shape != label.shape:
+            raise ValueError("the draw's cluster_index does not number its points")
     log_mean, standard, effective, false = [], [], [], []
     for k in range(len(modes)):
         rows = label == k
@@ -438,9 +479,13 @@ def boost_evidence(draw, truth, refused, unresolved):
             effective.append(0.0)
             false.append(0.0)
             continue
-        w = np.concatenate([np.exp(d - d.max()), np.zeros(n - len(d))])   # refused points: weight zero, counted
+        if cluster is None:
+            w = np.concatenate([np.exp(d - d.max()), np.zeros(n - len(d))])   # refused points: weight zero, counted
+        else:
+            w = np.zeros(n)                              # in the rows' order: a refused point stays in its cluster
+            w[ok[rows]] = np.exp(d - d.max())
         log_mean.append(float(d.max() + np.log(w.mean())))
-        standard.append(float(np.std(w, ddof=1) / w.mean() / np.sqrt(n)) if n > 1 else float("inf"))
+        standard.append(_error_of_log_mean(w, None if cluster is None else cluster[rows]))
         effective.append(float(w.sum() ** 2 / np.sum(w ** 2) / n))
         false.append(float(np.count_nonzero(d < np.median(d) - FALSE_DEPTH) / n))
     corrected_k = values + np.array(log_mean)
@@ -456,9 +501,25 @@ def boost_evidence(draw, truth, refused, unresolved):
         log_evidence=corrected, correction=corrected - network, correction_error=correction_error,
         error=None if errors is None else float(np.sqrt(np.sum(weights ** 2 * (errors ** 2 + standard ** 2)))),
         effective_fraction=fraction, false_fraction=false_fraction,
-        reliable=fraction >= EFFECTIVE_FLOOR and false_fraction <= FALSE_SHARE)
+        reliable=fraction >= EFFECTIVE_FLOOR and false_fraction <= FALSE_SHARE,
+        error_unit="point" if cluster is None else "cluster")
     out["withheld"] = None
     return out
+
+
+def _error_of_log_mean(w, cluster=None):
+    """The standard error of ln mean(w) (delta method). cluster: the cluster of each weight where they come in
+    clusters, which are then the independent units: with s_j the sum of w - mean(w) over cluster j of G, the
+    variance of the sum of the weights is G / (G - 1) sum_j s_j^2 (clusters of any sizes; n var(w) for clusters of
+    one). Infinite with fewer than two units."""
+    n = len(w)
+    if cluster is None:
+        return float(np.std(w, ddof=1) / w.mean() / np.sqrt(n)) if n > 1 else float("inf")
+    sums = np.bincount(np.unique(cluster, return_inverse=True)[1], weights=w - w.mean())
+    units = len(sums)
+    if units < 2:
+        return float("inf")
+    return float(np.sqrt(units / (units - 1.0) * np.sum(sums ** 2)) / (n * w.mean()))
 
 
 def evidence_line(evidence):

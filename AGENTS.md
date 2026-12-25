@@ -73,6 +73,12 @@ coordinates, so that most true evaluations reuse the theory code's last result; 
   calibrated on. The other members' error is logged and recorded, not used.
 * `n_append` counts clusters; the true calls are `n_append * k` and the journal counts them all. `cost_ratio` is
   for the log only.
+* The error of a boost's ln Z with the true values takes the cluster as its unit (`boost_evidence`,
+  `draw["cluster_index"]`; the outer cluster with `outer.boost_k`): the network's error is correlated within a
+  cluster, and the error over the points was 1.0 to 1.9 times too small on the real runs (docs/boost.md, "The
+  evidence"). Whatever reorders, adds or drops points of a draw must carry `cluster_index` with them
+  (`complete_boost_report` does for the extras). Without clusters the error is the one over the points, to the
+  last bit: `tests/test_boost_evidence.py` guards both.
 * The numbers on what a member is worth are from a network standing in for the truth and from an exact test
   function, at a fixed design. Do not quote them as true values of a real likelihood, or as a result of the loop.
   The results of the loop on real likelihoods are the two tables of "On real likelihoods": one run each.

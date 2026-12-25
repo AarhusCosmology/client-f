@@ -240,6 +240,7 @@ class BoostClusters(unittest.TestCase):
         self.assertEqual(len(draw["clusters"]["modes"]), 2)
         self.assertFalse(draw["evidence_correction_valid"])
         self.assertTrue(any("cluster of 4" in line for line in lines))
+        np.testing.assert_array_equal(draw["cluster_index"], np.arange(96) // 4)     # the unit of the error of ln Z
 
     def test_predicted_is_the_network_at_every_point(self):
         tb, points, draw, _ = self.draw()
@@ -260,6 +261,7 @@ class BoostClusters(unittest.TestCase):
         config = BoostConfig.from_dict(dict(n=96, start_iteration=0, **tb.SETTINGS))
         plain, draw = draw_boost(tb.two_peaks(), tb.LOWER, tb.UPPER, tb.tempered(), 7.0, config, seed=1, log=lambda *_: None)
         self.assertNotIn("clusters", draw)
+        self.assertNotIn("cluster_index", draw)
         self.assertTrue(draw["evidence_correction_valid"])
         self.assertEqual(len(plain), 96)
 
@@ -276,6 +278,7 @@ class BoostClusters(unittest.TestCase):
                                   log=lambda *_: None)
             self.assertLess(report["error"]["sd"], 1e-2)
             self.assertTrue((Path(directory) / "boost_it_3.csv").exists())
+            self.assertEqual(report["evidence"]["corrected"]["error_unit"], "cluster")
 
 
 class OuterBlock(unittest.TestCase):
@@ -409,6 +412,7 @@ class OuterBlock(unittest.TestCase):
         np.testing.assert_allclose(draw["predicted"], np.asarray(tb.two_peaks()(points)), atol=2e-3)
         self.assertTrue(any("3 cosmologies at its outer coordinates" in line for line in lines))
         self.assertFalse(draw["evidence_correction_valid"])
+        np.testing.assert_array_equal(draw["cluster_index"], np.arange(96) // 12)    # the outer cluster is the unit
 
 
 class SlowParameters(unittest.TestCase):

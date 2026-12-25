@@ -647,9 +647,36 @@ network,
 the mean over mode k's points, a refused point counted with weight zero. Its error adds each
 mode's bridge error and the standard error of ln <exp(D)>_k in quadrature. Both are in
 `evidence` of `RUN/boost/boost_it_N.json` (`network`, `corrected` with `correction` and
-`correction_error`, `effective_fraction`, `false_fraction`, `reliable`, `points`, `approximate`, and `withheld`
+`correction_error`, `error_unit`, `effective_fraction`, `false_fraction`, `reliable`, `points`, `approximate`, and `withheld`
 with the reason when there is no corrected value: a point without a value, a mode without a
 point, or every point refused).
+
+**With clusters** (`acquisition.fast_slow.boost_k`, [fast_slow.md](fast_slow.md)) the points of a
+boost come in groups that share their slow parameters, and the network's error is correlated
+within a group: n points in clusters of k say less about the mean of exp(D) than n independent
+points. The standard error of ln <exp(D)>_k is then taken over the clusters, the outer ones with
+`outer.boost_k` (`error_unit: cluster`; `point` otherwise). With w = exp(D), m its mean over the
+mode's n points and s_j the sum of w - m over cluster j of G,
+
+    error of ln m = sqrt( G / (G - 1) sum_j s_j^2 ) / (n m) ,
+
+which is std(w) / (m sqrt(n)), the error over the points, when every cluster is one point. A
+refused point stays in its cluster with weight zero. The clusters need not be whole: the extras
+of `acquisition.idle_points` that came back keep the cluster they were drawn in. The value
+itself, `effective_fraction` and `false_fraction` are over the points, as without clusters, and
+a boost without clusters gives the numbers it gave before.
+
+Until 25 December 2026 the error was taken over the points in every boost. On the saved boosts
+of 21 real runs with clusters of 4 and 8 (9 boosts each at most, the reliable ones from the
+second on), the error of the correction over the clusters is 1.0 to 1.9 times the error over
+the points (the median over a run's boosts; 2.0 and 2.8 would be clusters of 4 and 8 with one
+error each). The bridge error is the larger part of the total in 16 of them, and the total
+is 1.0 to 1.5 times what it was, above 1.1 in six runs. The values of ln Z are the same. On
+Gaussian D with a share of its variance common to a cluster (boosts of 2000 and 6000 points,
+clusters of 4 and 8, scatter 0.3 to 1.2, 1500 boosts each) the rms of the deviation from the
+exact value over the error is 0.96 to 1.08 with the clusters as the unit, whatever the share,
+and up to 2.2 and 3.0 over the points for clusters of 4 and 8; the fraction of effective points
+does not depend on the share, so the rule below stands as it is.
 
 A network's own ln Z is off by its mean error at the posterior, which is usually several
 times its scatter there; the second value does not have that error. Measured on twisted

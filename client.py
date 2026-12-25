@@ -172,7 +172,7 @@ def complete_boost_report(pending, collected, likelihood, directory, ignore, log
     fresh points and the extras it drew that came back from the gap after it (posterior draws of the same network,
     which no network before the next one has seen; dataset/boost.py finish_boost). Returns the report, or None where
     none of them came back."""
-    from dataset.boost import finish_boost
+    from dataset.boost import finish_boost, join_cluster_index
 
     points, values, _ = collected
     extra = pending["extra"]
@@ -191,7 +191,10 @@ def complete_boost_report(pending, collected, likelihood, directory, ignore, log
     combined = dict(draw, points=np.concatenate([draw["points"], extra["points"][rows]]),
                     predicted=np.concatenate([draw["predicted"], extra["predicted"][rows]]),
                     label=np.concatenate([draw["label"], extra["label"][rows]]),
-                    idle=dict(draw["idle"], own_extras=int(len(rows))))
+                    idle=dict(draw["idle"], own_extras=int(len(rows))),
+                    # acquisition.fast_slow.boost_k: an extra keeps its cluster, whole or not, for the error of ln Z
+                    **({} if "cluster_index" not in draw else {"cluster_index": join_cluster_index(
+                        draw["cluster_index"], extra["cluster_index"][rows])}))
     log(f"   the report of boost {pending['iteration']} once more, with {len(rows)} of its extras, evaluated in the gap "
         "after it:")
     return finish_boost(directory, pending["iteration"], likelihood.param_names, combined,
